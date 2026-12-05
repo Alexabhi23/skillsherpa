@@ -22,7 +22,10 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const token = request.cookies.get("session_token")?.value;
+  const token =
+    request.cookies.get("session_token")?.value ||
+    request.cookies.get("__Secure-neon-auth.session_token")?.value ||
+    request.cookies.get("neon-auth.session_token")?.value;
   if (!token) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", pathname);

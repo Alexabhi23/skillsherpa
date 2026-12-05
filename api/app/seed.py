@@ -38,7 +38,9 @@ def seed_demo() -> None:
     signup_ts = now - timedelta(days=10)
 
     with Session(engine) as session:
-        existing = session.exec(select(User).where(User.email == "aarav@demo.com")).first()
+        existing = session.exec(
+            select(User).where(User.email == "aarav@demo.com")
+        ).first()
         if existing:
             print("Demo user aarav@demo.com already seeded.")
             return
@@ -65,22 +67,71 @@ def seed_demo() -> None:
         session.add(profile)
 
         skills = [
-            UserSkill(user_id=user.id, skill_id="python", level=3, confidence="proven", updated_at=now - timedelta(days=8)),
-            UserSkill(user_id=user.id, skill_id="pandas-numpy", level=2, confidence="quizzed", updated_at=now - timedelta(days=7)),
-            UserSkill(user_id=user.id, skill_id="stats", level=2, confidence="quizzed", updated_at=now - timedelta(days=6)),
-            UserSkill(user_id=user.id, skill_id="ml-fundamentals", level=1, confidence="claimed", updated_at=now - timedelta(days=5)),
-            UserSkill(user_id=user.id, skill_id="deep-learning", level=1, confidence="claimed", updated_at=now - timedelta(days=5)),
-            UserSkill(user_id=user.id, skill_id="sql", level=2, confidence="claimed", updated_at=now - timedelta(days=9)),
+            UserSkill(
+                user_id=user.id,
+                skill_id="python",
+                level=3,
+                confidence="proven",
+                updated_at=now - timedelta(days=8),
+            ),
+            UserSkill(
+                user_id=user.id,
+                skill_id="pandas-numpy",
+                level=2,
+                confidence="quizzed",
+                updated_at=now - timedelta(days=7),
+            ),
+            UserSkill(
+                user_id=user.id,
+                skill_id="stats",
+                level=2,
+                confidence="quizzed",
+                updated_at=now - timedelta(days=6),
+            ),
+            UserSkill(
+                user_id=user.id,
+                skill_id="ml-fundamentals",
+                level=1,
+                confidence="claimed",
+                updated_at=now - timedelta(days=5),
+            ),
+            UserSkill(
+                user_id=user.id,
+                skill_id="deep-learning",
+                level=1,
+                confidence="claimed",
+                updated_at=now - timedelta(days=5),
+            ),
+            UserSkill(
+                user_id=user.id,
+                skill_id="sql",
+                level=2,
+                confidence="claimed",
+                updated_at=now - timedelta(days=9),
+            ),
         ]
         for sk in skills:
             session.add(sk)
 
         role = next(r for r in load_roles() if r["id"] == "ai-ml-engineer")
         match_pct = compute_match(profile, role, skills)
-        session.add(RoleChoice(user_id=user.id, role_id="ai-ml-engineer", match_pct=match_pct, is_active=True))
+        session.add(
+            RoleChoice(
+                user_id=user.id,
+                role_id="ai-ml-engineer",
+                match_pct=match_pct,
+                is_active=True,
+            )
+        )
 
         # 12-week roadmap with tasks in weeks 1-3 partially/fully done.
-        roadmap = Roadmap(user_id=user.id, role_id="ai-ml-engineer", version=1, status="active", created_at=now - timedelta(days=9))
+        roadmap = Roadmap(
+            user_id=user.id,
+            role_id="ai-ml-engineer",
+            version=1,
+            status="active",
+            created_at=now - timedelta(days=9),
+        )
         session.add(roadmap)
         session.flush()
 
@@ -137,7 +188,10 @@ def seed_demo() -> None:
             )
 
         # Assessments
-        for sid, sname, pct in [("python", "Python Programming", 100.0), ("stats", "Probability & Statistics", 80.0)]:
+        for sid, sname, pct in [
+            ("python", "Python Programming", 100.0),
+            ("stats", "Probability & Statistics", 80.0),
+        ]:
             q = quiz_fallback(sid, sname)
             session.add(
                 Assessment(
@@ -180,9 +234,21 @@ def seed_demo() -> None:
         events = [
             ("signup", signup_ts, {}),
             ("onboarded", signup_ts + timedelta(minutes=10), {"step": 4}),
-            ("role_selected", signup_ts + timedelta(minutes=15), {"role_id": "ai-ml-engineer"}),
-            ("quiz_completed", now - timedelta(days=9), {"skill_id": "python", "score": 100.0}),
-            ("roadmap_generated", now - timedelta(days=9), {"role_id": "ai-ml-engineer"}),
+            (
+                "role_selected",
+                signup_ts + timedelta(minutes=15),
+                {"role_id": "ai-ml-engineer"},
+            ),
+            (
+                "quiz_completed",
+                now - timedelta(days=9),
+                {"skill_id": "python", "score": 100.0},
+            ),
+            (
+                "roadmap_generated",
+                now - timedelta(days=9),
+                {"role_id": "ai-ml-engineer"},
+            ),
             ("task_done", now - timedelta(days=9), {"week": 1}),
             ("task_done", now - timedelta(days=7), {"week": 1}),
             ("replan_triggered", now - timedelta(days=4), {}),
@@ -190,10 +256,16 @@ def seed_demo() -> None:
             ("task_done", now - timedelta(days=2), {"week": 2}),
             ("task_done", now - timedelta(days=1), {"week": 3}),
             ("task_done", now, {"week": 3}),
-            ("project_completed", now - timedelta(days=1), {"project_id": "proj-aiml-1"}),
+            (
+                "project_completed",
+                now - timedelta(days=1),
+                {"project_id": "proj-aiml-1"},
+            ),
         ]
         for name, ts, props in events:
-            session.add(Event(user_id=user.id, name=name, props=json.dumps(props), ts=ts))
+            session.add(
+                Event(user_id=user.id, name=name, props=json.dumps(props), ts=ts)
+            )
 
         session.commit()
         print("Seeded demo user aarav@demo.com successfully.")

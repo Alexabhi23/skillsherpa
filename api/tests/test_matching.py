@@ -20,7 +20,12 @@ def test_compute_match_formula_components() -> None:
         target_weeks=12,
     )
     full_skills = [
-        UserSkill(user_id="u1", skill_id=sk["skill_id"], level=sk["level_required"], confidence="proven")
+        UserSkill(
+            user_id="u1",
+            skill_id=sk["skill_id"],
+            level=sk["level_required"],
+            confidence="proven",
+        )
         for sk in role["skills"]
     ]
     assert compute_match(profile, role, full_skills) == 100.0
@@ -37,8 +42,20 @@ def test_compute_gaps_and_feasibility() -> None:
         "id": "test-role",
         "name": "Test Role",
         "skills": [
-            {"skill_id": "python", "name": "Python", "weight": 5, "est_hours": 18, "level_required": 3},
-            {"skill_id": "sql", "name": "SQL", "weight": 3, "est_hours": 12, "level_required": 2},
+            {
+                "skill_id": "python",
+                "name": "Python",
+                "weight": 5,
+                "est_hours": 18,
+                "level_required": 3,
+            },
+            {
+                "skill_id": "sql",
+                "name": "SQL",
+                "weight": 3,
+                "est_hours": 12,
+                "level_required": 2,
+            },
         ],
     }
     skills = [
@@ -51,7 +68,9 @@ def test_compute_gaps_and_feasibility() -> None:
     assert gaps[0].gap == 2
     assert gaps[0].est_hours == 12.0
 
-    feasible_ok, budget_ok, total_ok = check_feasibility(gaps, hours_per_week=6, weeks=2)
+    feasible_ok, budget_ok, total_ok = check_feasibility(
+        gaps, hours_per_week=6, weeks=2
+    )
     assert feasible_ok is True
     assert budget_ok == 12.0
     assert total_ok == 12.0

@@ -12,14 +12,19 @@ import {
   Textarea,
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import type { AnswerFeedback, InterviewQuestion } from "@/lib/api-types";
+import type {
+  AnswerFeedback,
+  AnswerSubmit,
+  InterviewQuestion,
+} from "@/lib/api-types";
+import { skillName } from "@/lib/catalog";
 import { interviewAnswerSchema } from "@/lib/schemas";
 import { useToastStore } from "@/lib/stores/toast-store";
 
 export default function InterviewPage() {
   const pushToast = useToastStore((s) => s.push);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [answerText, setAnswerText] = useState("");
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [answerError, setAnswerError] = useState<string | null>(null);
   const [feedbackByIndex, setFeedbackByIndex] = useState<
     Record<number, AnswerFeedback>
@@ -32,9 +37,12 @@ export default function InterviewPage() {
   });
 
   const submitMutation = useMutation({
-    mutationFn: api.interview.submitAnswer,
-    onSuccess: (fb) => {
-      setFeedbackByIndex((prev) => ({ ...prev, [activeIndex]: fb }));
+    mutationFn: async (vars: { index: number; payload: AnswerSubmit }) => {
+      const fb = await api.interview.submitAnswer(vars.payload);
+      return { index: vars.index, fb };
+    },
+    onSuccess: ({ index, fb }) => {
+      setFeedbackByIndex((prev) => ({ ...prev, [index]: fb }));
       pushToast("SAVED", `Scored ${fb.score} / 5`);
     },
     onError: (err) => {
@@ -73,6 +81,7 @@ export default function InterviewPage() {
   }
 
   const currentQ = questions[activeIndex] ?? questions[0];
+  const answerText = drafts[activeIndex] ?? "";
   const currentFeedback = feedbackByIndex[activeIndex];
   const distinctSkills = Array.from(new Set(questions.map((q) => q.skill_id)));
 
@@ -84,16 +93,18 @@ export default function InterviewPage() {
       return;
     }
     submitMutation.mutate({
-      question: currentQ.question,
-      answer: parsed.data.answer,
-      skill_id: currentQ.skill_id,
+      index: activeIndex,
+      payload: {
+        question: currentQ.question,
+        answer: parsed.data.answer,
+        skill_id: currentQ.skill_id,
+      },
     });
   }
 
   function selectPrompt(idx: number) {
     setActiveIndex(idx);
     setAnswerError(null);
-    setAnswerText("");
   }
 
   return (
@@ -112,7 +123,7 @@ export default function InterviewPage() {
         </span>
         {distinctSkills.map((sid) => (
           <Tag key={sid} variant="claimed">
-            {sid}
+            {skillName(sid)}
           </Tag>
         ))}
       </div>
@@ -136,7 +147,7 @@ export default function InterviewPage() {
                   ].join(" ")}
                 >
                   <span className="font-mono text-xs font-bold uppercase truncate">
-                    #{idx + 1} {q.skill_id}
+                    #{idx + 1} {skillName(q.skill_id)}
                   </span>
                   {scored ? (
                     <span className="font-mono text-xs shrink-0">
@@ -151,7 +162,7 @@ export default function InterviewPage() {
 
         <div className="lg:col-span-2 space-y-4">
           <Panel
-            title={`QUESTION ${activeIndex + 1} / ${questions.length} — ${currentQ.skill_id.toUpperCase()}`}
+            title={`QUESTION ${activeIndex + 1} / ${questions.length} — ${skillName(currentQ.skill_id).toUpperCase()}`}
           >
             <div className="space-y-4">
               <p className="text-base font-semibold text-ink">
@@ -161,7 +172,12 @@ export default function InterviewPage() {
               <Textarea
                 label="YOUR ANSWER"
                 value={answerText}
-                onChange={(e) => setAnswerText(e.target.value)}
+                onChange={(e) =>
+                  setDrafts((prev) => ({
+                    ...prev,
+                    [activeIndex]: e.target.value,
+                  }))
+                }
                 error={answerError ?? undefined}
                 placeholder="Explain the core mechanism, trade-offs, and a concrete example."
               />

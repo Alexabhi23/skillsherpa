@@ -25,15 +25,15 @@ from app.routers import (
 from app.schemas import HealthResponse
 from app.seed import seed_demo
 
-_settings = get_settings()
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Create tables and optionally seed demo user on startup."""
-    init_db()
-    if _settings.AUTO_SEED_DEMO:
+    settings = get_settings()
+    if settings.AUTO_SEED_DEMO:
         seed_demo()
+    else:
+        init_db()
     yield
 
 
@@ -48,7 +48,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_settings.CORS_ORIGINS,
+    allow_origins=get_settings().CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

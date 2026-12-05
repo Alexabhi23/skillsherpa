@@ -17,7 +17,7 @@ from app.schemas import (
     SkillListResponse,
     SkillResponse,
 )
-from app.services.data_loader import all_skill_ids
+from app.services.data_loader import all_skill_ids, load_roles
 
 router = APIRouter()
 
@@ -49,7 +49,13 @@ def _maybe_log_onboarded(session: Session, user_id: str, onboarding_step: int) -
         select(Event).where(Event.user_id == user_id, Event.name == "onboarded")
     ).first()
     if not already:
-        session.add(Event(user_id=user_id, name="onboarded", props=json.dumps({"step": onboarding_step})))
+        session.add(
+            Event(
+                user_id=user_id,
+                name="onboarded",
+                props=json.dumps({"step": onboarding_step}),
+            )
+        )
 
 
 @router.get("", response_model=ProfileResponse)
@@ -72,6 +78,13 @@ def update_profile(
     if not profile:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Profile not found")
     data = body.model_dump(exclude_unset=True)
+    if data.get("goal_role"):
+        valid_roles = {r["id"] for r in load_roles()}
+        if data["goal_role"] not in valid_roles:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                f"Unknown goal_role: {data['goal_role']}",
+            )
     if "interests" in data and data["interests"] is not None:
         data["interests"] = json.dumps(data["interests"])
     for key, val in data.items():
@@ -85,7 +98,9 @@ def update_profile(
 
 @router.get("/skills", response_model=SkillListResponse)
 def get_skills(user: CurrentUser, session: DbSession) -> SkillListResponse:
-    rows = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
+    rows = list(
+        session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+    )
     return SkillListResponse(
         skills=[
             SkillResponse(
@@ -106,22 +121,39 @@ def put_skills(
     session: DbSession,
 ) -> SkillListResponse:
     valid_ids = all_skill_ids()
+    deduped: dict[str, SkillClaim] = {}
     for claim in body:
         if claim.skill_id not in valid_ids:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown skill_id: {claim.skill_id}")
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, f"Unknown skill_id: {claim.skill_id}"
+            )
+        deduped[claim.skill_id] = claim
 
     now = datetime.now(UTC)
     existing = {
         us.skill_id: us
-        for us in session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+        for us in session.exec(
+            select(UserSkill).where(UserSkill.user_id == user.id)
+        ).all()
     }
-    for claim in body:
+    for claim in deduped.values():
         if claim.skill_id in existing:
             us = existing[claim.skill_id]
-            us.level = claim.level
-            us.confidence = "claimed"
-            us.updated_at = now
-        else:
+            if claim.level == 0:
+                if us.confidence == "claimed":
+                    session.delete(us)
+                continue
+            if us.confidence in ("quizzed", "proven"):
+                if claim.level > us.level:
+                    us.level = claim.level
+                    us.updated_at = now
+                    session.add(us)
+            else:
+                us.level = claim.level
+                us.confidence = "claimed"
+                us.updated_at = now
+                session.add(us)
+        elif claim.level > 0:
             us = UserSkill(
                 user_id=user.id,
                 skill_id=claim.skill_id,
@@ -129,14 +161,16 @@ def put_skills(
                 confidence="claimed",
                 updated_at=now,
             )
-        session.add(us)
+            session.add(us)
 
     profile = session.exec(select(Profile).where(Profile.user_id == user.id)).first()
     if profile:
         _maybe_log_onboarded(session, user.id, profile.onboarding_step)
 
     session.commit()
-    rows = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
+    rows = list(
+        session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+    )
     return SkillListResponse(
         skills=[
             SkillResponse(

@@ -30,7 +30,10 @@ def career_explanation_prompt(
         "why_this_fits (string), first_step (string). No markdown."
     )
     role_name = sanitize_user_text(str(role.get("name", "")), 100)
-    overlap_str = ", ".join(sanitize_user_text(o, 60) for o in overlaps[:6]) or "foundational curiosity"
+    overlap_str = (
+        ", ".join(sanitize_user_text(o, 60) for o in overlaps[:6])
+        or "foundational curiosity"
+    )
     usr_p = (
         f"Role: {role_name}. Match score: {match_pct:.1f}%. "
         f"Matching user skills: {overlap_str}. "
@@ -46,7 +49,9 @@ def gap_narrative_prompt(gaps: list[GapItem], strengths: list[str]) -> tuple[str
         "Keep it encouraging, factual, and under 3 sentences."
     )
     gap_list = ", ".join(f"{g.name} ({g.est_hours}h)" for g in gaps[:6]) or "none"
-    strength_list = ", ".join(sanitize_user_text(s, 40) for s in strengths[:6]) or "none yet"
+    strength_list = (
+        ", ".join(sanitize_user_text(s, 40) for s in strengths[:6]) or "none yet"
+    )
     usr_p = f"Strengths: {strength_list}. Priority gaps: {gap_list}."
     return sys_p, usr_p
 
@@ -75,7 +80,9 @@ def week_content_prompt(
         "{focus, milestone, tasks: [{title, minutes (20-45 int), acceptance (list of strings)}]}. "
         "Total task minutes must fit inside the weekly hours budget."
     )
-    skills_str = ", ".join(sanitize_user_text(s, 60) for s in skill_names) or "Review & Practice"
+    skills_str = (
+        ", ".join(sanitize_user_text(s, 60) for s in skill_names) or "Review & Practice"
+    )
     usr_p = f"Week {week_no}. Skills: {skills_str}. Weekly hours budget: {hours_budget:.1f}h."
     return sys_p, usr_p
 
@@ -111,7 +118,9 @@ def interview_questions_prompt(role_name: str, skill_ids: list[str]) -> tuple[st
     return sys_p, usr_p
 
 
-def answer_feedback_prompt(skill_id: str, question: str, answer: str) -> tuple[str, str]:
+def answer_feedback_prompt(
+    skill_id: str, question: str, answer: str
+) -> tuple[str, str]:
     """Prompt evaluating a candidate's interview answer with rubric feedback."""
     sys_p = (
         "You are a fair technical interviewer. Return JSON matching AnswerFeedbackSchema: "

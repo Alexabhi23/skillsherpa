@@ -24,6 +24,7 @@ import {
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import type { ReplanPreview } from "@/lib/api-types";
+import { RealtimeStatus } from "@/components/realtime-status";
 import { useToastStore } from "@/lib/stores/toast-store";
 
 interface DiffRow {
@@ -166,6 +167,8 @@ export default function DashboardPage() {
           </Link>
         </div>
       </div>
+
+      <RealtimeStatus />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Panel title="READINESS">

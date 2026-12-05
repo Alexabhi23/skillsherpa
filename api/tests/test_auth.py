@@ -32,11 +32,17 @@ def test_auth_signup_login_me_logout_and_skills() -> None:
         unauth = client.get("/api/auth/me")
         assert unauth.status_code == 401
 
-        res = client.post("/api/auth/signup", json={"email": "test@example.com", "password": "secret123"})
+        res = client.post(
+            "/api/auth/signup",
+            json={"email": "test@example.com", "password": "secret123"},
+        )
         assert res.status_code == 201
         assert res.json()["user"]["email"] == "test@example.com"
 
-        dup = client.post("/api/auth/signup", json={"email": "test@example.com", "password": "secret123"})
+        dup = client.post(
+            "/api/auth/signup",
+            json={"email": "test@example.com", "password": "secret123"},
+        )
         assert dup.status_code == 409
 
         me = client.get("/api/auth/me")
@@ -44,14 +50,20 @@ def test_auth_signup_login_me_logout_and_skills() -> None:
         assert me.json()["email"] == "test@example.com"
 
         # Profile + skills validation
-        prof = client.put("/api/profile/", json={"onboarding_step": 4, "hours_per_week": 12})
+        prof = client.put(
+            "/api/profile/", json={"onboarding_step": 4, "hours_per_week": 12}
+        )
         assert prof.status_code == 200
         assert prof.json()["hours_per_week"] == 12
 
-        bad_skill = client.put("/api/profile/skills", json=[{"skill_id": "made-up-skill", "level": 2}])
+        bad_skill = client.put(
+            "/api/profile/skills", json=[{"skill_id": "made-up-skill", "level": 2}]
+        )
         assert bad_skill.status_code == 400
 
-        ok_skill = client.put("/api/profile/skills", json=[{"skill_id": "python", "level": 2}])
+        ok_skill = client.put(
+            "/api/profile/skills", json=[{"skill_id": "python", "level": 2}]
+        )
         assert ok_skill.status_code == 200
         assert ok_skill.json()["skills"][0]["skill_id"] == "python"
 
@@ -59,10 +71,15 @@ def test_auth_signup_login_me_logout_and_skills() -> None:
         assert client.post("/api/auth/logout").status_code == 200
         assert client.get("/api/auth/me").status_code == 401
 
-        bad_login = client.post("/api/auth/login", json={"email": "test@example.com", "password": "wrong"})
+        bad_login = client.post(
+            "/api/auth/login", json={"email": "test@example.com", "password": "wrong"}
+        )
         assert bad_login.status_code == 401
 
-        good_login = client.post("/api/auth/login", json={"email": "test@example.com", "password": "secret123"})
+        good_login = client.post(
+            "/api/auth/login",
+            json={"email": "test@example.com", "password": "secret123"},
+        )
         assert good_login.status_code == 200
         assert client.get("/api/auth/me").status_code == 200
     finally:

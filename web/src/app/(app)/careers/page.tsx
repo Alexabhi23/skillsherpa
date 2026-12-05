@@ -44,6 +44,9 @@ export default function CareersPage() {
   const chooseMutation = useMutation({
     mutationFn: (roleId: string) => api.careers.choose({ role_id: roleId }),
     onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["profile"] });
+      qc.invalidateQueries({ queryKey: ["roadmap"] });
+      qc.invalidateQueries({ queryKey: ["interview"] });
       qc.invalidateQueries({ queryKey: ["gap"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       pushToast("SAVED", `Selected ${res.role_id}`);
@@ -60,7 +63,8 @@ export default function CareersPage() {
   function toggleCompare(roleId: string, checked: boolean) {
     setCompareIds((prev) => {
       if (checked) {
-        return [...prev, roleId].slice(-2);
+        const next = prev.filter((id) => id !== roleId);
+        return [...next, roleId].slice(-2);
       }
       return prev.filter((id) => id !== roleId);
     });
@@ -71,12 +75,29 @@ export default function CareersPage() {
   }
 
   if (careersQuery.isError) {
+    const isNotFound =
+      careersQuery.error instanceof ApiError &&
+      careersQuery.error.status === 404;
+    if (isNotFound) {
+      return (
+        <EmptyState
+          title="PROFILE REQUIRED"
+          message="Complete your profile first so roles can be scored against your skills."
+          actionLabel="Go to onboarding"
+          actionHref="/onboarding"
+        />
+      );
+    }
     return (
       <EmptyState
-        title="PROFILE REQUIRED"
-        message="Complete your profile first so roles can be scored against your skills."
-        actionLabel="Go to onboarding"
-        actionHref="/onboarding"
+        title="CAREER MATCHES UNAVAILABLE"
+        message={
+          careersQuery.error instanceof ApiError
+            ? careersQuery.error.message
+            : "Could not load career matches right now."
+        }
+        actionLabel="Retry"
+        onAction={() => careersQuery.refetch()}
       />
     );
   }
@@ -170,13 +191,33 @@ export default function CareersPage() {
         ) : null}
       </div>
 
-      {comparedRoles.length === 2 ? (
+      {compareIds.length === 2 ? (
         <Panel title="ROLE COMPARISON">
-          <DataTable
-            columns={compareCols}
-            rows={compareRows}
-            rowKey={(r) => r.metric}
-          />
+          {compareQuery.isLoading ? (
+            <LoadingBlock label="COMPARING ROLES..." />
+          ) : compareQuery.isError ? (
+            <div className="space-y-3">
+              <p className="font-mono text-xs font-bold text-bad">
+                ERROR:{" "}
+                {compareQuery.error instanceof ApiError
+                  ? compareQuery.error.message
+                  : "Could not compare selected roles."}
+              </p>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => compareQuery.refetch()}
+              >
+                Retry compare
+              </Button>
+            </div>
+          ) : comparedRoles.length === 2 ? (
+            <DataTable
+              columns={compareCols}
+              rows={compareRows}
+              rowKey={(r) => r.metric}
+            />
+          ) : null}
         </Panel>
       ) : null}
 

@@ -16,6 +16,7 @@ from app.ai.providers.anthropic import AnthropicLLMClient
 from app.ai.providers.gemini import GeminiLLMClient
 from app.ai.providers.groq import GroqLLMClient
 from app.ai.providers.mock import MockLLMClient
+from app.ai.providers.neon_gateway import NeonGatewayLLMClient
 from app.config import get_settings
 from app.services.data_loader import all_skill_ids
 
@@ -31,7 +32,9 @@ class LLMClient(Protocol):
 
     name: str
 
-    def generate_json(self, system_prompt: str, user_prompt: str, schema: type[T]) -> str:
+    def generate_json(
+        self, system_prompt: str, user_prompt: str, schema: type[T]
+    ) -> str:
         """Generate a raw JSON string conforming to `schema`."""
         ...
 
@@ -40,6 +43,16 @@ def get_client() -> LLMClient:
     """Instantiate the configured LLM provider, defaulting to mock if key missing."""
     settings = get_settings()
     provider = settings.LLM_PROVIDER.strip().lower()
+    if (
+        provider in ("neon-gateway", "neon")
+        and settings.NEON_AI_GATEWAY_BASE_URL
+        and settings.NEON_AI_GATEWAY_TOKEN
+    ):
+        return NeonGatewayLLMClient(
+            settings.NEON_AI_GATEWAY_BASE_URL,
+            settings.NEON_AI_GATEWAY_TOKEN,
+            settings.NEON_AI_GATEWAY_MODEL,
+        )
     if provider == "gemini" and settings.GEMINI_API_KEY:
         return GeminiLLMClient(settings.GEMINI_API_KEY)
     if provider == "anthropic" and settings.ANTHROPIC_API_KEY:
@@ -110,7 +123,13 @@ def safe_generate(
         return fallback_fn()
 
     active_client = client or get_client()
-    cache_key = make_cache_key(active_client.name, schema.__name__, system_prompt, user_prompt)
+    model_id = str(
+        getattr(active_client, "model_name", "")
+        or getattr(active_client, "model_id", "")
+    )
+    cache_key = make_cache_key(
+        active_client.name, model_id, schema.__name__, system_prompt, user_prompt
+    )
     cached_raw = get_cached(cache_key)
     if cached_raw:
         try:
@@ -130,11 +149,9 @@ def safe_generate(
                 raise ValueError("Output referenced unknown skill_id outside catalog")
             set_cached(cache_key, parsed.model_dump_json())
             return parsed
-        except (ValidationError, ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+        except Exception as exc:  # noqa: BLE001 – never leak provider/network errors to users
             logger.debug("LLM attempt %d failed: %s", attempt + 1, exc)
-            prompt_attempt = (
-                f"{user_prompt}\nPrevious output was invalid ({str(exc)[:200]}). Return valid JSON only."
-            )
+            prompt_attempt = f"{user_prompt}\nPrevious output was invalid ({str(exc)[:200]}). Return valid JSON only."
             if attempt == 2:
                 break
 

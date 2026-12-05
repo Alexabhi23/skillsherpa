@@ -19,6 +19,7 @@ import type {
   QuizResponse,
   QuizResult,
   QuizSubmitRequest,
+  ReplanPreview,
   RoadmapResponse,
   RoleChoiceRequest,
   RoleChoiceResponse,
@@ -52,6 +53,11 @@ export interface paths {
   "/api/auth/me": {
     get: {
       responses: { 200: { content: { "application/json": UserResponse } } };
+    };
+  };
+  "/api/auth/neon-exchange": {
+    post: {
+      responses: { 200: { content: { "application/json": AuthResponse } } };
     };
   };
   "/api/profile/": {
@@ -114,7 +120,34 @@ export interface paths {
     get: { responses: { 200: { content: { "application/json": RoadmapResponse } } } };
   };
   "/api/roadmap/generate": {
-    post: { responses: { 200: { content: { "application/json": RoadmapResponse } } } };
+    post: {
+      parameters?: { query?: { exclude?: string } };
+      responses: { 200: { content: { "application/json": RoadmapResponse } } };
+    };
+  };
+  "/api/roadmap/stream": {
+    get: {
+      parameters: { query?: { generate?: number; exclude?: string } };
+      responses: { 200: { content: { "text/event-stream": string } } };
+    };
+  };
+  "/api/roadmap/replan": {
+    post: {
+      responses: { 200: { content: { "application/json": ReplanPreview } } };
+    };
+  };
+  "/api/roadmap/replan/accept": {
+    post: {
+      requestBody?: {
+        content: {
+          "application/json": {
+            hours_per_week?: number | null;
+            target_weeks?: number | null;
+          };
+        };
+      };
+      responses: { 200: { content: { "application/json": RoadmapResponse } } };
+    };
   };
   "/api/dashboard/": {
     get: { responses: { 200: { content: { "application/json": DashboardResponse } } } };
@@ -129,6 +162,11 @@ export interface paths {
     get: { responses: { 200: { content: { "application/json": ProjectListResponse } } } };
   };
   "/api/projects/{project_id}": {
+    put: {
+      parameters: { path: { project_id: string } };
+      requestBody: { content: { "application/json": ProjectUpdateRequest } };
+      responses: { 200: { content: { "application/json": ProjectInfo } } };
+    };
     patch: {
       parameters: { path: { project_id: string } };
       requestBody: { content: { "application/json": ProjectUpdateRequest } };
@@ -138,10 +176,41 @@ export interface paths {
   "/api/interview/": {
     get: { responses: { 200: { content: { "application/json": InterviewSet } } } };
   };
+  "/api/interview/generate": {
+    post: {
+      requestBody?: {
+        content: {
+          "application/json": {
+            role_id?: string | null;
+            skill_ids?: string[] | null;
+          };
+        };
+      };
+      responses: { 200: { content: { "application/json": InterviewSet } } };
+    };
+  };
   "/api/interview/answer": {
     post: {
       requestBody: { content: { "application/json": AnswerSubmit } };
       responses: { 200: { content: { "application/json": AnswerFeedback } } };
+    };
+  };
+  "/api/interview/history": {
+    get: {
+      responses: {
+        200: {
+          content: {
+            "application/json": Array<{
+              id: string;
+              skill_id: string;
+              question: string;
+              answer: string;
+              feedback: Record<string, unknown>;
+              created_at: string;
+            }>;
+          };
+        };
+      };
     };
   };
   "/api/insights/": {

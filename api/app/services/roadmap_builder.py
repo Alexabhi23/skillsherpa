@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from fastapi import HTTPException, status
+from pydantic import BaseModel
 from sqlmodel import Session, select
 
 from app.ai.client import safe_generate
@@ -18,13 +20,18 @@ from app.services.data_loader import (
     load_resources,
     load_roles,
     resources_for_skill,
+    skill_lookup,
 )
 
 
-def get_active_role(user_id: str, session: Session) -> tuple[RoleChoice, dict[str, Any]]:
+def get_active_role(
+    user_id: str, session: Session
+) -> tuple[RoleChoice, dict[str, Any]]:
     """Return the user's active RoleChoice and role definition or raise 404."""
     rc = session.exec(
-        select(RoleChoice).where(RoleChoice.user_id == user_id, RoleChoice.is_active.is_(True))  # type: ignore[attr-defined]
+        select(RoleChoice).where(
+            RoleChoice.user_id == user_id, RoleChoice.is_active.is_(True)
+        )  # type: ignore[attr-defined]
     ).first()
     if not rc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No active role")
@@ -40,6 +47,44 @@ def _pick_resource_id(skill_ids: list[str]) -> str | None:
         if res:
             return res[0]["id"]
     return None
+
+
+def _pick_resource_for_task(td: Any, skill_ids: list[str]) -> str | None:
+    """Match a task's title against the week's skills to pick the best resource_id."""
+    if not skill_ids:
+        return None
+    title = (
+        td.title
+        if isinstance(td, BaseModel) or hasattr(td, "title")
+        else str(td.get("title", ""))
+        if isinstance(td, dict)
+        else ""
+    ).lower()
+    if title:
+        lookup = skill_lookup()
+        for sid in skill_ids:
+            sname = str(lookup.get(sid, {}).get("name", sid)).lower()
+            if sname in title or sid.lower() in title:
+                res = resources_for_skill(sid)
+                if res:
+                    return res[0]["id"]
+        best_sid: str | None = None
+        best_hits = 0
+        title_tokens = set(re.findall(r"[a-z0-9+#.]+", title))
+        for sid in skill_ids:
+            sname = str(lookup.get(sid, {}).get("name", sid)).lower()
+            skill_tokens = {
+                tok
+                for tok in re.findall(r"[a-z0-9+#.]+", f"{sid.lower()} {sname}")
+                if len(tok) >= 3
+            }
+            hits = len(title_tokens & skill_tokens)
+            if hits > best_hits and resources_for_skill(sid):
+                best_hits = hits
+                best_sid = sid
+        if best_sid:
+            return resources_for_skill(best_sid)[0]["id"]
+    return _pick_resource_id(skill_ids)
 
 
 def _pick_role_project(role_id: str) -> dict[str, Any] | None:
@@ -118,15 +163,25 @@ def persist_week(
 ) -> WeekInfo:
     """Generate content for one scheduled week, persist WeekPlan/Tasks, return WeekInfo."""
     skill_objs = wp_raw.get("skills", [])
-    skill_names = [g.name for g in skill_objs]
-    skill_ids = [g.skill_id for g in skill_objs]
-    sys_p, usr_p = week_content_prompt(wp_raw["week_no"], skill_names, wp_raw["hours_budget"])
+    skill_names = list(dict.fromkeys(g.name for g in skill_objs))
+    skill_ids = list(dict.fromkeys(g.skill_id for g in skill_objs))
+    carried_tasks = wp_raw.get("carried_tasks", [])
+    carried_minutes = sum(int(ct.get("minutes", 30)) for ct in carried_tasks)
+    hours_budget = float(wp_raw["hours_budget"])
+    remaining_budget_hours = (
+        max(0.5, round(hours_budget - carried_minutes / 60.0, 1))
+        if carried_tasks
+        else hours_budget
+    )
+    sys_p, usr_p = week_content_prompt(
+        wp_raw["week_no"], skill_names, remaining_budget_hours
+    )
     content = safe_generate(
         sys_p,
         usr_p,
         WeekContent,
-        lambda w=wp_raw["week_no"], s=skill_names, h=wp_raw["hours_budget"]: week_content_fallback(
-            w, s, h
+        lambda w=wp_raw["week_no"], s=skill_names, h=remaining_budget_hours: (
+            week_content_fallback(w, s, h)
         ),
         user_id=user_id,
     )
@@ -142,14 +197,14 @@ def persist_week(
         week_no=wp_raw["week_no"],
         focus=content.focus,
         milestone=milestone,
-        hours_budget=wp_raw["hours_budget"],
+        hours_budget=hours_budget,
     )
     session.add(wp)
     session.flush()
 
     default_res = _pick_resource_id(skill_ids)
     tasks_out: list[TaskInfo] = []
-    for ct in wp_raw.get("carried_tasks", []):
+    for ct in carried_tasks:
         acc = ct["acceptance"]
         acc_list = json.loads(acc) if isinstance(acc, str) else list(acc)
         tasks_out.append(
@@ -163,17 +218,29 @@ def persist_week(
             )
         )
 
-    for td in content.tasks:
-        tasks_out.append(
-            _add_task(
-                session,
-                wp.id,
-                str(td.get("title", "Study")),
-                int(td.get("minutes", 30)),
-                list(td.get("acceptance", [])),
-                default_res,
+    should_add_new_tasks = not (
+        carried_tasks and not skill_objs and carried_minutes >= hours_budget * 60
+    )
+    if should_add_new_tasks:
+        for td in content.tasks:
+            if isinstance(td, BaseModel):
+                title = td.title
+                minutes = td.minutes
+                acceptance = list(td.acceptance)
+            else:
+                title = str(td.get("title", "Study"))
+                minutes = int(td.get("minutes", 30))
+                acceptance = list(td.get("acceptance", []))
+            tasks_out.append(
+                _add_task(
+                    session,
+                    wp.id,
+                    title,
+                    minutes,
+                    acceptance,
+                    _pick_resource_for_task(td, skill_ids),
+                )
             )
-        )
 
     if project:
         tasks_out.append(
@@ -201,12 +268,16 @@ def build_roadmap_response(roadmap: Roadmap, session: Session) -> RoadmapRespons
     """Serialize a Roadmap and its WeekPlans/Tasks from DB."""
     weeks_db = list(
         session.exec(
-            select(WeekPlan).where(WeekPlan.roadmap_id == roadmap.id).order_by(WeekPlan.week_no)
+            select(WeekPlan)
+            .where(WeekPlan.roadmap_id == roadmap.id)
+            .order_by(WeekPlan.week_no)
         ).all()
     )
     weeks: list[WeekInfo] = []
     for wp in weeks_db:
-        tasks_db = list(session.exec(select(Task).where(Task.week_plan_id == wp.id)).all())
+        tasks_db = list(
+            session.exec(select(Task).where(Task.week_plan_id == wp.id)).all()
+        )
         tasks = []
         for t in tasks_db:
             res_title, res_url = _resource_meta(t.resource_id)

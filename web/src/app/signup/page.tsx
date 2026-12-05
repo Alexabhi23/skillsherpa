@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
 import { api, ApiError } from "@/lib/api";
+import { neonAuthClient } from "@/lib/neon-auth-client";
 import { signupSchema, type SignupValues } from "@/lib/schemas";
 import { useToastStore } from "@/lib/stores/toast-store";
 
@@ -18,6 +19,7 @@ export default function SignupPage() {
   const qc = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const [formError, setFormError] = useState<string | null>(null);
+  const [neonLoading, setNeonLoading] = useState(false);
 
   const {
     register,
@@ -42,6 +44,53 @@ export default function SignupPage() {
       const msg = err instanceof ApiError ? err.message : "Sign up failed";
       setFormError(msg);
       pushToast("ERROR", msg);
+    }
+  }
+
+  async function handleNeonSignup(values: SignupValues) {
+    setFormError(null);
+    setNeonLoading(true);
+    try {
+      const { error } = await neonAuthClient.signUp.email({
+        email: values.email,
+        password: values.password,
+        name: values.email.split("@")[0] || "Student",
+      });
+      if (error) {
+        throw new Error(error.message || "Neon Auth sign up failed");
+      }
+      const tokenHttp = await fetch("/api/neon-auth/token", {
+        credentials: "include",
+      });
+      if (!tokenHttp.ok) {
+        throw new Error("Could not exchange Neon Auth session with API");
+      }
+      const tokenPayload = (await tokenHttp.json()) as { token?: string };
+      const jwt = tokenPayload.token;
+      if (!jwt) {
+        throw new Error("Could not exchange Neon Auth session with API");
+      }
+      const res = await fetch("/api/auth/neon-exchange", {
+        method: "POST",
+        credentials: "include",
+        headers: { Authorization: `Bearer ${jwt}` },
+      });
+      if (!res.ok) {
+        throw new Error("Could not exchange Neon Auth session with API");
+      }
+      const data = (await res.json()) as {
+        user: { id: string; email: string; created_at: string };
+      };
+      qc.setQueryData(["auth", "me"], data.user);
+      pushToast("SAVED", "Account created via Neon Auth");
+      router.push("/onboarding");
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Neon Auth sign up failed";
+      setFormError(msg);
+      pushToast("ERROR", msg);
+    } finally {
+      setNeonLoading(false);
     }
   }
 
@@ -103,11 +152,23 @@ export default function SignupPage() {
                 type="submit"
                 variant="primary"
                 fullWidth
-                disabled={isSubmitting}
+                disabled={isSubmitting || neonLoading}
               >
                 {isSubmitting ? "Creating account..." : "Create account"}
               </Button>
             </form>
+
+            <div className="mt-4 pt-4 border-t-2 border-ink space-y-2">
+              <Button
+                type="button"
+                variant="secondary"
+                fullWidth
+                onClick={handleSubmit(handleNeonSignup)}
+                disabled={isSubmitting || neonLoading}
+              >
+                {neonLoading ? "Creating account..." : "Sign up with Neon Auth"}
+              </Button>
+            </div>
           </Panel>
 
           <p className="font-mono text-xs text-muted text-center">

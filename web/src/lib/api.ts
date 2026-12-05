@@ -68,6 +68,23 @@ async function requestJson<T>(
     } catch {
       // keep fallback detail
     }
+    if (
+      res.status === 401 &&
+      typeof window !== "undefined" &&
+      input !== "/api/auth/me" &&
+      !input.startsWith("/api/auth/")
+    ) {
+      const path = window.location.pathname;
+      if (
+        path !== "/" &&
+        !path.startsWith("/login") &&
+        !path.startsWith("/signup") &&
+        !path.startsWith("/styleguide")
+      ) {
+        const next = `${path}${window.location.search}`;
+        window.location.replace(`/login?next=${encodeURIComponent(next)}`);
+      }
+    }
     throw new ApiError(res.status, detail);
   }
 
@@ -145,17 +162,23 @@ export const api = {
   },
   roadmap: {
     get: () => requestJson<RoadmapResponse>("/api/roadmap"),
-    generate: () =>
-      requestJson<RoadmapResponse>("/api/roadmap/generate", {
+    generate: (excludeIds?: string[]) => {
+      const qs =
+        excludeIds && excludeIds.length > 0
+          ? `?exclude=${encodeURIComponent(excludeIds.join(","))}`
+          : "";
+      return requestJson<RoadmapResponse>(`/api/roadmap/generate${qs}`, {
         method: "POST",
-      }),
+      });
+    },
     replan: () =>
       requestJson<ReplanPreview>("/api/roadmap/replan", {
         method: "POST",
       }),
-    acceptReplan: () =>
+    acceptReplan: (body?: { hours_per_week?: number; target_weeks?: number }) =>
       requestJson<RoadmapResponse>("/api/roadmap/replan/accept", {
         method: "POST",
+        ...(body ? { body: JSON.stringify(body) } : {}),
       }),
   },
   dashboard: {

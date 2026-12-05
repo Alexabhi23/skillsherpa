@@ -3,22 +3,33 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
 import { api, ApiError } from "@/lib/api";
+import { neonAuthClient } from "@/lib/neon-auth-client";
 import { loginSchema, type LoginValues } from "@/lib/schemas";
 import { useToastStore } from "@/lib/stores/toast-store";
 
-export default function LoginPage() {
+function safeNextPath(raw: string | null): string {
+  if (raw && raw.startsWith("/") && !raw.startsWith("//")) {
+    return raw;
+  }
+  return "/dashboard";
+}
+
+function LoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextPath = safeNextPath(searchParams.get("next"));
   const qc = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const [formError, setFormError] = useState<string | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
+  const [neonLoading, setNeonLoading] = useState(false);
 
   const {
     register,
@@ -35,7 +46,7 @@ export default function LoginPage() {
       const res = await api.auth.login(values);
       qc.setQueryData(["auth", "me"], res.user);
       pushToast("SAVED", "Signed in");
-      router.push("/dashboard");
+      router.push(nextPath);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Sign in failed";
       setFormError(msg);
@@ -53,13 +64,58 @@ export default function LoginPage() {
       });
       qc.setQueryData(["auth", "me"], res.user);
       pushToast("SAVED", "Signed in as Aarav");
-      router.push("/dashboard");
+      router.push(nextPath);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Demo sign in failed";
       setFormError(msg);
       pushToast("ERROR", msg);
     } finally {
       setDemoLoading(false);
+    }
+  }
+
+  async function handleNeonAuth(values: LoginValues) {
+    setFormError(null);
+    setNeonLoading(true);
+    try {
+      const { error } = await neonAuthClient.signIn.email({
+        email: values.email,
+        password: values.password,
+      });
+      if (error) {
+        throw new Error(error.message || "Neon Auth sign in failed");
+      }
+      const tokenHttp = await fetch("/api/neon-auth/token", {
+        credentials: "include",
+      });
+      if (!tokenHttp.ok) {
+        throw new Error("Could not exchange Neon Auth session with API");
+      }
+      const tokenPayload = (await tokenHttp.json()) as { token?: string };
+      const jwt = tokenPayload.token;
+      if (!jwt) {
+        throw new Error("Could not exchange Neon Auth session with API");
+      }
+      const res = await fetch("/api/auth/neon-exchange", {
+        method: "POST",
+        credentials: "include",
+        headers: { Authorization: `Bearer ${jwt}` },
+      });
+      if (!res.ok) {
+        throw new Error("Could not exchange Neon Auth session with API");
+      }
+      const data = (await res.json()) as {
+        user: { id: string; email: string; created_at: string };
+      };
+      qc.setQueryData(["auth", "me"], data.user);
+      pushToast("SAVED", "Signed in via Neon Auth");
+      router.push(nextPath);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Neon Auth sign in failed";
+      setFormError(msg);
+      pushToast("ERROR", msg);
+    } finally {
+      setNeonLoading(false);
     }
   }
 
@@ -112,7 +168,7 @@ export default function LoginPage() {
                 type="submit"
                 variant="primary"
                 fullWidth
-                disabled={isSubmitting || demoLoading}
+                disabled={isSubmitting || demoLoading || neonLoading}
               >
                 {isSubmitting ? "Signing in..." : "Sign in"}
               </Button>
@@ -127,9 +183,18 @@ export default function LoginPage() {
                 variant="secondary"
                 fullWidth
                 onClick={handleDemo}
-                disabled={isSubmitting || demoLoading}
+                disabled={isSubmitting || demoLoading || neonLoading}
               >
                 {demoLoading ? "Signing in..." : "Try demo as Aarav"}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                fullWidth
+                onClick={handleSubmit(handleNeonAuth)}
+                disabled={isSubmitting || demoLoading || neonLoading}
+              >
+                {neonLoading ? "Signing in..." : "Sign in with Neon Auth"}
               </Button>
             </div>
           </Panel>
@@ -143,5 +208,13 @@ export default function LoginPage() {
         </div>
       </main>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-paper" />}>
+      <LoginContent />
+    </Suspense>
   );
 }

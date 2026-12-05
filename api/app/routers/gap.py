@@ -19,7 +19,9 @@ router = APIRouter()
 
 def _active_role(user_id: str, session) -> tuple[RoleChoice, dict]:
     rc = session.exec(
-        select(RoleChoice).where(RoleChoice.user_id == user_id, RoleChoice.is_active == True)
+        select(RoleChoice).where(
+            RoleChoice.user_id == user_id, RoleChoice.is_active == True
+        )
     ).first()
     if not rc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No active role selected")
@@ -37,7 +39,9 @@ def _build_gap(
     exclude_ids: list[str] | None = None,
 ) -> GapAnalysis:
     profile = session.exec(select(Profile).where(Profile.user_id == user_id)).first()
-    user_skills = list(session.exec(select(UserSkill).where(UserSkill.user_id == user_id)).all())
+    user_skills = list(
+        session.exec(select(UserSkill).where(UserSkill.user_id == user_id)).all()
+    )
     gaps = compute_gaps(role, user_skills)
     if exclude_ids:
         gaps = [g for g in gaps if g.skill_id not in exclude_ids]
@@ -49,7 +53,13 @@ def _build_gap(
     # LLM narrative
     strengths = [s.skill_id for s in user_skills if s.level >= 2]
     sys_p, usr_p = gap_narrative_prompt(gaps, strengths)
-    narr = safe_generate(sys_p, usr_p, GapNarrative, lambda: gap_narrative_fallback(gaps))
+    narr = safe_generate(
+        sys_p,
+        usr_p,
+        GapNarrative,
+        lambda: gap_narrative_fallback(gaps),
+        user_id=user_id,
+    )
 
     return GapAnalysis(
         gaps=gaps,
@@ -74,7 +84,9 @@ def trim_gap(body: TrimRequest, user: CurrentUser, session: DbSession) -> GapAna
 
 
 @router.post("/add-hours", response_model=GapAnalysis)
-def add_hours(body: AddHoursRequest, user: CurrentUser, session: DbSession) -> GapAnalysis:
+def add_hours(
+    body: AddHoursRequest, user: CurrentUser, session: DbSession
+) -> GapAnalysis:
     profile = session.exec(select(Profile).where(Profile.user_id == user.id)).first()
     if not profile:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Profile not found")

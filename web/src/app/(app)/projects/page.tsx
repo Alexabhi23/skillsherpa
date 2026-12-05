@@ -12,6 +12,7 @@ import {
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import type { ProjectInfo } from "@/lib/api-types";
+import { skillName } from "@/lib/catalog";
 import { repoUrlSchema } from "@/lib/schemas";
 import { useToastStore } from "@/lib/stores/toast-store";
 
@@ -25,6 +26,7 @@ export default function ProjectsPage() {
   const qc = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const [repoDrafts, setRepoDrafts] = useState<Record<string, string>>({});
+  const [pendingProjectId, setPendingProjectId] = useState<string | null>(null);
 
   const projectsQuery = useQuery({
     queryKey: ["projects"],
@@ -37,11 +39,13 @@ export default function ProjectsPage() {
       id: string;
       status?: string;
       repo_url?: string;
-    }) =>
-      api.projects.update(vars.id, {
+    }) => {
+      setPendingProjectId(vars.id);
+      return api.projects.update(vars.id, {
         status: vars.status,
         repo_url: vars.repo_url,
-      }),
+      });
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["projects"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
@@ -52,6 +56,9 @@ export default function ProjectsPage() {
         "ERROR",
         err instanceof ApiError ? err.message : "Could not update project"
       );
+    },
+    onSettled: () => {
+      setPendingProjectId(null);
     },
   });
 
@@ -95,6 +102,32 @@ export default function ProjectsPage() {
     updateMutation.mutate({ id: proj.id, repo_url: parsed.data.repo_url });
   }
 
+  function handleMoveStatus(proj: ProjectInfo, nextStatus: string) {
+    const hasDraft =
+      proj.id in repoDrafts &&
+      repoDrafts[proj.id] !== (proj.repo_url ?? "");
+    if (hasDraft) {
+      const parsed = repoUrlSchema.safeParse({ repo_url: repoDrafts[proj.id] });
+      if (!parsed.success) {
+        pushToast(
+          "ERROR",
+          parsed.error.issues[0]?.message || "Invalid repository URL"
+        );
+        return;
+      }
+      updateMutation.mutate({
+        id: proj.id,
+        status: nextStatus,
+        repo_url: parsed.data.repo_url,
+      });
+      return;
+    }
+    updateMutation.mutate({
+      id: proj.id,
+      status: nextStatus,
+    });
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -122,6 +155,8 @@ export default function ProjectsPage() {
                 colProjects.map((proj) => {
                   const repoVal =
                     repoDrafts[proj.id] ?? proj.repo_url ?? "";
+                  const isCardPending =
+                    updateMutation.isPending && pendingProjectId === proj.id;
                   return (
                     <article
                       key={proj.id}
@@ -142,6 +177,16 @@ export default function ProjectsPage() {
 
                       <p className="text-xs text-muted">{proj.description}</p>
 
+                      {proj.skills_used.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {proj.skills_used.map((sid) => (
+                            <Tag key={sid} variant="neutral">
+                              {skillName(sid)}
+                            </Tag>
+                          ))}
+                        </div>
+                      ) : null}
+
                       {proj.acceptance_checklist.length > 0 ? (
                         <div className="border-t border-line pt-2">
                           <p className="font-mono text-[11px] font-bold uppercase text-ink mb-1">
@@ -157,6 +202,7 @@ export default function ProjectsPage() {
 
                       <div className="space-y-2 pt-1">
                         <Input
+                          id={`repo-url-${proj.id}`}
                           label="REPO URL"
                           placeholder="https://github.com/user/repo"
                           value={repoVal}
@@ -171,7 +217,7 @@ export default function ProjectsPage() {
                           <Button
                             size="sm"
                             variant="secondary"
-                            disabled={updateMutation.isPending}
+                            disabled={isCardPending}
                             onClick={() => handleSaveRepo(proj)}
                           >
                             Save URL
@@ -186,12 +232,9 @@ export default function ProjectsPage() {
                                     ? "primary"
                                     : "secondary"
                                 }
-                                disabled={updateMutation.isPending}
+                                disabled={isCardPending}
                                 onClick={() =>
-                                  updateMutation.mutate({
-                                    id: proj.id,
-                                    status: target.key,
-                                  })
+                                  handleMoveStatus(proj, target.key)
                                 }
                               >
                                 Move: {target.label}

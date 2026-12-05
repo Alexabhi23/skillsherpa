@@ -94,8 +94,8 @@ cd web && npx playwright test
 
 ## Deployment
 
-- **API (Render / Railway):** Build with `api/Dockerfile`, set `DATABASE_URL` (Supabase/Neon PostgreSQL URL; auto-normalized to `postgresql+psycopg://`), `SECRET_KEY`, `COOKIE_SECURE=true`, `COOKIE_SAMESITE=lax`, `AUTO_SEED_DEMO=true`, `LLM_PROVIDER=gemini`, `GEMINI_API_KEY`, `CORS_ORIGINS`.
-- **Web (Vercel):** Set root directory to `web`, set `API_URL` to your deployed FastAPI origin so `next.config.ts` rewrites `/api/*` seamlessly (preserving first-party `httpOnly` cookies).
+- **API (Render Native Python):** Deploy using [`render.yaml`](render.yaml) (`rootDir: api`, Python runtime pinned via [`api/.python-version`](api/.python-version) to `3.12`). Configure `DATABASE_URL` and `DATABASE_URL_UNPOOLED` (Neon PostgreSQL; auto-normalized to `postgresql+psycopg://`), `SECRET_KEY`, `CORS_ORIGINS`, `NEON_AUTH_BASE_URL`, `NEON_AUTH_JWKS_URL`, `LLM_PROVIDER=neon-gateway`, `NEON_AI_GATEWAY_BASE_URL`, `NEON_AI_GATEWAY_TOKEN`, `COOKIE_SECURE=true`, `COOKIE_SAMESITE=lax`, and `AUTO_SEED_DEMO=false`.
+- **Web (Vercel):** Set root directory to `web` and set `API_URL` to your deployed Render FastAPI origin so `next.config.ts` rewrites `/api/*` seamlessly (preserving first-party `httpOnly` cookies). Also set `NEXT_PUBLIC_NEON_AUTH_URL` if using Neon Auth on the frontend.
 
 ## Hosted Link & Demo Video
 

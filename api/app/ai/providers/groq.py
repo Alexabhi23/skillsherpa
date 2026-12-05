@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import TypeVar
 
 from pydantic import BaseModel
@@ -14,15 +15,24 @@ class GroqLLMClient:
 
     name: str = "groq"
 
-    def __init__(self, api_key: str, model_name: str = "llama-3.3-70b-versatile") -> None:
+    def __init__(self, api_key: str, model_name: str | None = None) -> None:
         self._api_key = api_key
-        self._model_name = model_name
+        self._model_name = model_name or os.getenv(
+            "GROQ_MODEL", "llama-3.3-70b-versatile"
+        )
 
-    def generate_json(self, system_prompt: str, user_prompt: str, schema: type[T]) -> str:
+    @property
+    def model_name(self) -> str:
+        """Return configured Groq model name."""
+        return self._model_name
+
+    def generate_json(
+        self, system_prompt: str, user_prompt: str, schema: type[T]
+    ) -> str:
         """Call Groq API with JSON object response format."""
         from groq import Groq
 
-        client = Groq(api_key=self._api_key)
+        client = Groq(api_key=self._api_key, timeout=20.0)
         resp = client.chat.completions.create(
             model=self._model_name,
             response_format={"type": "json_object"},

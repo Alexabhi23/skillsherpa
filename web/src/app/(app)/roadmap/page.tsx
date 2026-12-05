@@ -20,11 +20,12 @@ import { useToastStore } from "@/lib/stores/toast-store";
 function RoadmapContent() {
   const searchParams = useSearchParams();
   const shouldGenerate = searchParams.get("generate") === "1";
+  const exclude = searchParams.get("exclude");
   const qc = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
   const autoTriggered = useRef(false);
 
-  const [selectedWeek, setSelectedWeek] = useState<number>(1);
+  const [selectedWeek, setSelectedWeek] = useState<number | null>(null);
   const [expandedWeeks, setExpandedWeeks] = useState<Record<number, boolean>>(
     {}
   );
@@ -39,11 +40,24 @@ function RoadmapContent() {
   const generateMutation = useMutation({
     mutationFn: async () => {
       setStreamingWeeks([]);
-      const res = await fetch("/api/roadmap/stream?generate=1", {
+      const streamUrl = `/api/roadmap/stream?generate=1${
+        exclude ? `&exclude=${encodeURIComponent(exclude)}` : ""
+      }`;
+      const res = await fetch(streamUrl, {
         credentials: "include",
       });
       if (!res.ok) {
-        throw new ApiError(res.status, "Could not generate roadmap");
+        let detail = "Could not generate roadmap";
+        try {
+          const payload = (await res.json()) as {
+            detail?: string;
+            message?: string;
+          };
+          detail = payload.detail || payload.message || detail;
+        } catch {
+          // keep fallback detail
+        }
+        throw new ApiError(res.status, detail);
       }
       if (res.body) {
         const reader = res.body.getReader();
@@ -71,6 +85,7 @@ function RoadmapContent() {
       }
     },
     onSuccess: async () => {
+      setSelectedWeek(null);
       await qc.invalidateQueries({ queryKey: ["roadmap"] });
       await qc.invalidateQueries({ queryKey: ["dashboard"] });
       pushToast("SAVED", "Roadmap generated");
@@ -83,12 +98,18 @@ function RoadmapContent() {
     },
   });
 
+  const mutateGenerateRef = useRef(generateMutation.mutate);
+
+  useEffect(() => {
+    mutateGenerateRef.current = generateMutation.mutate;
+  }, [generateMutation.mutate]);
+
   useEffect(() => {
     if (shouldGenerate && !autoTriggered.current) {
       autoTriggered.current = true;
-      generateMutation.mutate();
+      mutateGenerateRef.current();
     }
-  }, [shouldGenerate, generateMutation]);
+  }, [shouldGenerate]);
 
   const toggleMutation = useMutation({
     mutationFn: (vars: { taskId: string; status: "todo" | "done" }) =>
@@ -159,7 +180,7 @@ function RoadmapContent() {
     roadmap.weeks.find((w) => w.tasks.some((t) => t.status !== "done"))
       ?.week_no ?? roadmap.weeks[0].week_no;
 
-  const activeWeekNo = selectedWeek || firstIncomplete;
+  const activeWeekNo = selectedWeek ?? firstIncomplete;
   const activeWeek =
     roadmap.weeks.find((w) => w.week_no === activeWeekNo) ?? roadmap.weeks[0];
 

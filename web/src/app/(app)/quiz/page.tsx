@@ -7,6 +7,7 @@ import { QuizRunner } from "@/components/quiz/quiz-runner";
 import {
   Button,
   Checkbox,
+  confidenceToTagVariant,
   DataTable,
   LoadingBlock,
   Panel,
@@ -15,7 +16,7 @@ import {
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import type { QuizResponse, QuizResult } from "@/lib/api-types";
-import { SKILL_CATALOG } from "@/lib/catalog";
+import { SKILL_CATALOG, skillName } from "@/lib/catalog";
 import { useToastStore } from "@/lib/stores/toast-store";
 
 export default function QuizPage() {
@@ -150,7 +151,9 @@ export default function QuizPage() {
     {
       key: "skill",
       header: "SKILL",
-      render: (r) => <span className="font-mono font-bold">{r.skill_id}</span>,
+      render: (r) => (
+        <span className="font-mono font-bold">{skillName(r.skill_id)}</span>
+      ),
     },
     {
       key: "score",
@@ -165,13 +168,21 @@ export default function QuizPage() {
     {
       key: "tag",
       header: "TAG UPGRADE",
-      render: () => (
-        <div className="flex items-center gap-2">
-          <Tag variant="claimed" />
-          <span className="font-mono text-xs">-&gt;</span>
-          <Tag variant="quizzed" />
-        </div>
-      ),
+      render: (r) => {
+        const oldConf = r.old_confidence || "none";
+        const newConf = r.new_confidence || r.confidence || "quizzed";
+        return (
+          <div className="flex items-center gap-2">
+            {oldConf === "none" ? (
+              <Tag variant="neutral">NONE</Tag>
+            ) : (
+              <Tag variant={confidenceToTagVariant(oldConf)} />
+            )}
+            <span className="font-mono text-xs">-&gt;</span>
+            <Tag variant={confidenceToTagVariant(newConf)} />
+          </div>
+        );
+      },
     },
   ];
 

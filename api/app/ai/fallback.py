@@ -15,7 +15,9 @@ from app.schemas import (
 )
 
 
-def career_explanation_fallback(role_name: str, overlaps: list[str]) -> CareerExplanation:
+def career_explanation_fallback(
+    role_name: str, overlaps: list[str]
+) -> CareerExplanation:
     """Deterministic career fit explanation."""
     if overlaps:
         joined = ", ".join(overlaps[:3])
@@ -121,17 +123,35 @@ def week_content_fallback(
     used = 0
     idx = 0
     templates = [
-        ("Read core concepts & take structured notes on {t}", 30, ["Summarize 3 key concepts", "Write 2 self-test questions"]),
-        ("Complete guided hands-on exercises for {t}", 40, ["Run exercises without errors", "Verify edge-case outputs"]),
-        ("Build a focused mini-drill applying {t}", 45, ["Commit working solution", "Pass self-check rubric"]),
-        ("Review mistakes and consolidate {t} flashcards", 25, ["Fix any failing test cases", "Document 1 takeaway"]),
+        (
+            "Read core concepts & take structured notes on {t}",
+            30,
+            ["Summarize 3 key concepts", "Write 2 self-test questions"],
+        ),
+        (
+            "Complete guided hands-on exercises for {t}",
+            40,
+            ["Run exercises without errors", "Verify edge-case outputs"],
+        ),
+        (
+            "Build a focused mini-drill applying {t}",
+            45,
+            ["Commit working solution", "Pass self-check rubric"],
+        ),
+        (
+            "Review mistakes and consolidate {t} flashcards",
+            25,
+            ["Fix any failing test cases", "Document 1 takeaway"],
+        ),
     ]
     while used + 25 <= budget_mins and len(tasks) < 12:
         topic = topics[idx % len(topics)]
         title_tpl, mins, acc = templates[idx % len(templates)]
         if used + mins > budget_mins:
             mins = max(20, min(45, budget_mins - used))
-        tasks.append({"title": title_tpl.format(t=topic), "minutes": mins, "acceptance": acc})
+        tasks.append(
+            {"title": title_tpl.format(t=topic), "minutes": mins, "acceptance": acc}
+        )
         used += mins
         idx += 1
 
@@ -157,7 +177,9 @@ def replan_note_fallback(
         "Balanced weekly workloads so every week stays within your target hours.",
     ]
     if dropped_skills:
-        changes.append(f"Deferred lower-priority skills ({', '.join(dropped_skills)}) to keep your pace sustainable.")
+        changes.append(
+            f"Deferred lower-priority skills ({', '.join(dropped_skills)}) to keep your pace sustainable."
+        )
     return ReplanNote(
         summary="Your plan has been refreshed around your current availability so you can keep moving forward smoothly.",
         changes=changes,

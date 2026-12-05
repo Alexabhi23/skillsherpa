@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
+from sqlalchemy import UniqueConstraint
 from sqlmodel import Column, Field, SQLModel, String, Text
 
 
@@ -18,10 +19,13 @@ def _now() -> datetime:
 
 # ── Users ────────────────────────────────────────────────────────────────
 
+
 class User(SQLModel, table=True):
     __tablename__ = "users"
     id: str = Field(default_factory=_uuid, primary_key=True)
-    email: str = Field(sa_column=Column(String(320), unique=True, index=True, nullable=False))
+    email: str = Field(
+        sa_column=Column(String(320), unique=True, index=True, nullable=False)
+    )
     password_hash: str = Field(sa_column=Column(String(256), nullable=False))
     created_at: datetime = Field(default_factory=_now)
 
@@ -41,8 +45,12 @@ class Profile(SQLModel, table=True):
 
 # ── Skills & Assessment ──────────────────────────────────────────────────
 
+
 class UserSkill(SQLModel, table=True):
     __tablename__ = "user_skills"
+    __table_args__ = (
+        UniqueConstraint("user_id", "skill_id", name="uq_user_skills_user_skill"),
+    )
     id: str = Field(default_factory=_uuid, primary_key=True)
     user_id: str = Field(foreign_key="users.id", index=True)
     skill_id: str
@@ -62,6 +70,7 @@ class Assessment(SQLModel, table=True):
 
 
 # ── Career / Roadmap ────────────────────────────────────────────────────
+
 
 class RoleChoice(SQLModel, table=True):
     __tablename__ = "role_choices"
@@ -106,8 +115,14 @@ class Task(SQLModel, table=True):
 
 # ── Progress / Interview ─────────────────────────────────────────────────
 
+
 class ProjectProgress(SQLModel, table=True):
     __tablename__ = "project_progress"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "project_id", name="uq_project_progress_user_project"
+        ),
+    )
     id: str = Field(default_factory=_uuid, primary_key=True)
     user_id: str = Field(foreign_key="users.id", index=True)
     project_id: str
@@ -136,6 +151,7 @@ class ReadinessSnapshot(SQLModel, table=True):
 
 
 # ── Analytics ────────────────────────────────────────────────────────────
+
 
 class Event(SQLModel, table=True):
     __tablename__ = "events"

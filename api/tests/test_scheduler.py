@@ -16,10 +16,42 @@ def test_scheduler_respects_prereqs_and_budget() -> None:
         {"skill_id": "mlops", "prereqs": ["ml-fundamentals"]},
     ]
     gaps = [
-        GapItem(skill_id="mlops", name="MLOps", weight=1, level_required=2, user_level=0, gap=2, est_hours=12.0),
-        GapItem(skill_id="ml-fundamentals", name="ML", weight=5, level_required=3, user_level=0, gap=3, est_hours=10.0),
-        GapItem(skill_id="pandas-numpy", name="Pandas", weight=4, level_required=2, user_level=0, gap=2, est_hours=8.0),
-        GapItem(skill_id="python", name="Python", weight=5, level_required=3, user_level=0, gap=3, est_hours=8.0),
+        GapItem(
+            skill_id="mlops",
+            name="MLOps",
+            weight=1,
+            level_required=2,
+            user_level=0,
+            gap=2,
+            est_hours=12.0,
+        ),
+        GapItem(
+            skill_id="ml-fundamentals",
+            name="ML",
+            weight=5,
+            level_required=3,
+            user_level=0,
+            gap=3,
+            est_hours=10.0,
+        ),
+        GapItem(
+            skill_id="pandas-numpy",
+            name="Pandas",
+            weight=4,
+            level_required=2,
+            user_level=0,
+            gap=2,
+            est_hours=8.0,
+        ),
+        GapItem(
+            skill_id="python",
+            name="Python",
+            weight=5,
+            level_required=3,
+            user_level=0,
+            gap=3,
+            est_hours=8.0,
+        ),
     ]
     # Total hours = 38, budget = 10 * 3 = 30 -> lowest-weight `mlops` (weight 1) trimmed!
     weeks = schedule(gaps, hours_per_week=10, weeks=3, role_skills=role_skills)
@@ -42,7 +74,14 @@ def test_replan_carries_unfinished_without_guilt() -> None:
     role = {
         "id": "ai-ml-engineer",
         "skills": [
-            {"skill_id": "python", "name": "Python", "weight": 5, "est_hours": 12, "prereqs": [], "level_required": 3},
+            {
+                "skill_id": "python",
+                "name": "Python",
+                "weight": 5,
+                "est_hours": 12,
+                "prereqs": [],
+                "level_required": 3,
+            },
         ],
     }
     res = replan(

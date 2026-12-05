@@ -36,3 +36,4 @@ coverage/
 htmlcov/
 playwright-report/
 test-results/
+.neon

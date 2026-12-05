@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncGenerator
 from typing import Annotated, Any
@@ -35,13 +36,65 @@ class ReplanAcceptBody(BaseModel):
     target_weeks: int | None = None
 
 
+class RoadmapGenerateBody(BaseModel):
+    exclude: list[str] | str | None = None
+
+
+def _parse_exclude(
+    query_exclude: str | None,
+    body_exclude: list[str] | str | None = None,
+) -> set[str]:
+    excluded: set[str] = set()
+    for raw in (query_exclude, body_exclude):
+        if not raw:
+            continue
+        items = raw.split(",") if isinstance(raw, str) else raw
+        for item in items:
+            cleaned = str(item).strip()
+            if cleaned:
+                excluded.add(cleaned)
+    return excluded
+
+
+def _build_week_plans(
+    role: dict[str, Any],
+    user_skills: list[UserSkill],
+    profile: Profile | None,
+    exclude_ids: set[str],
+) -> list[dict[str, Any]]:
+    hpw = profile.hours_per_week if profile else 10
+    weeks_count = profile.target_weeks if profile else 12
+    if hpw <= 0 or weeks_count <= 0:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "hours_per_week and target_weeks must be positive",
+        )
+    gaps = compute_gaps(role, user_skills)
+    if exclude_ids:
+        gaps = [g for g in gaps if g.skill_id not in exclude_ids]
+    week_plans_raw = schedule(gaps, hpw, weeks_count, role.get("skills", []))
+    if not week_plans_raw:
+        # User already meets all role targets (or trimmed all gaps): schedule a 1-week capstone plan.
+        week_plans_raw = [
+            {
+                "week_no": 1,
+                "skills": [],
+                "hours_budget": float(hpw),
+                "hours_allocated": 0.0,
+            }
+        ]
+    return week_plans_raw
+
+
 def _load_roadmap_tasks(
     roadmap_id: str,
     session: Session,
 ) -> tuple[list[WeekPlan], list[Task], list[Task]]:
     week_plans = list(
         session.exec(
-            select(WeekPlan).where(WeekPlan.roadmap_id == roadmap_id).order_by(WeekPlan.week_no)
+            select(WeekPlan)
+            .where(WeekPlan.roadmap_id == roadmap_id)
+            .order_by(WeekPlan.week_no)
         ).all()
     )
     wp_ids = [wp.id for wp in week_plans]
@@ -56,23 +109,38 @@ def _load_roadmap_tasks(
 
 
 @router.post("/generate", response_model=RoadmapResponse)
-def generate_roadmap(user: CurrentUser, session: DbSession) -> RoadmapResponse:
+def generate_roadmap(
+    user: CurrentUser,
+    session: DbSession,
+    exclude: str | None = Query(default=None),
+    body: Annotated[RoadmapGenerateBody | None, Body()] = None,
+) -> RoadmapResponse:
     rc, role = get_active_role(user.id, session)
     profile = session.exec(select(Profile).where(Profile.user_id == user.id)).first()
-    user_skills = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
-    gaps = compute_gaps(role, user_skills)
-    hpw = profile.hours_per_week if profile else 10
-    weeks_count = profile.target_weeks if profile else 12
+    user_skills = list(
+        session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+    )
+    exclude_ids = _parse_exclude(exclude, body.exclude if body else None)
+    week_plans_raw = _build_week_plans(role, user_skills, profile, exclude_ids)
 
-    week_plans_raw = schedule(gaps, hpw, weeks_count, role.get("skills", []))
     roadmap = create_roadmap_shell(user.id, rc.role_id, session)
     for idx, wp_raw in enumerate(week_plans_raw):
         persist_week(
-            session, roadmap.id, user.id, wp_raw, rc.role_id,
+            session,
+            roadmap.id,
+            user.id,
+            wp_raw,
+            rc.role_id,
             is_last=(idx == len(week_plans_raw) - 1),
         )
 
-    session.add(Event(user_id=user.id, name="roadmap_generated", props=json.dumps({"role_id": rc.role_id})))
+    session.add(
+        Event(
+            user_id=user.id,
+            name="roadmap_generated",
+            props=json.dumps({"role_id": rc.role_id}),
+        )
+    )
     session.commit()
     session.refresh(roadmap)
     return build_roadmap_response(roadmap, session)
@@ -83,27 +151,65 @@ async def stream_roadmap(
     user: CurrentUser,
     session: DbSession,
     generate: int = Query(default=0),
+    exclude: str | None = Query(default=None),
 ) -> StreamingResponse:
     if generate == 1:
         rc, role = get_active_role(user.id, session)
-        profile = session.exec(select(Profile).where(Profile.user_id == user.id)).first()
-        user_skills = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
-        gaps = compute_gaps(role, user_skills)
-        hpw = profile.hours_per_week if profile else 10
-        weeks_count = profile.target_weeks if profile else 12
-        week_plans_raw = schedule(gaps, hpw, weeks_count, role.get("skills", []))
-        roadmap = create_roadmap_shell(user.id, rc.role_id, session)
+        profile = session.exec(
+            select(Profile).where(Profile.user_id == user.id)
+        ).first()
+        user_skills = list(
+            session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+        )
+        exclude_ids = _parse_exclude(exclude)
+        week_plans_raw = _build_week_plans(role, user_skills, profile, exclude_ids)
+
+        existing_roadmaps = list(
+            session.exec(select(Roadmap).where(Roadmap.user_id == user.id)).all()
+        )
+        next_ver = max((item.version for item in existing_roadmaps), default=0) + 1
+        roadmap = Roadmap(
+            user_id=user.id, role_id=rc.role_id, version=next_ver, status="draft"
+        )
+        session.add(roadmap)
         session.commit()
+        session.refresh(roadmap)
 
         async def _stream_new() -> AsyncGenerator[str, None]:
             for idx, wp_raw in enumerate(week_plans_raw):
                 week_info = persist_week(
-                    session, roadmap.id, user.id, wp_raw, rc.role_id,
+                    session,
+                    roadmap.id,
+                    user.id,
+                    wp_raw,
+                    rc.role_id,
                     is_last=(idx == len(week_plans_raw) - 1),
                 )
                 session.commit()
                 yield f"data: {week_info.model_dump_json()}\n\n"
-            session.add(Event(user_id=user.id, name="roadmap_generated", props=json.dumps({"role_id": rc.role_id})))
+                await asyncio.sleep(0)
+
+            prior_active = list(
+                session.exec(
+                    select(Roadmap).where(
+                        Roadmap.user_id == user.id,
+                        Roadmap.status == "active",
+                        Roadmap.id != roadmap.id,
+                    )
+                ).all()
+            )
+            for item in prior_active:
+                item.status = "superseded"
+                session.add(item)
+            roadmap.status = "active"
+            session.add(roadmap)
+            session.add(
+                Event(
+                    user_id=user.id,
+                    name="roadmap_generated",
+                    props=json.dumps({"role_id": rc.role_id}),
+                )
+            )
             session.commit()
             yield "data: [DONE]\n\n"
 
@@ -136,21 +242,41 @@ def preview_replan(user: CurrentUser, session: DbSession) -> dict[str, Any]:
     if not profile:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Profile not found")
 
-    user_skills = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
+    user_skills = list(
+        session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+    )
     week_plans, completed, unfinished = _load_roadmap_tasks(roadmap.id, session)
     res = compute_replan(
-        roadmap, user_skills, completed, profile, role,
-        unfinished_tasks=unfinished, week_plans=week_plans,
+        roadmap,
+        user_skills,
+        completed,
+        profile,
+        role,
+        unfinished_tasks=unfinished,
+        week_plans=week_plans,
     )
     sys_p, usr_p = replan_note_prompt(
-        res["carried_over_count"], res["remaining_weeks"], profile.hours_per_week, res["dropped_skills"]
+        res["carried_over_count"],
+        res["remaining_weeks"],
+        profile.hours_per_week,
+        res["dropped_skills"],
     )
     note = safe_generate(
-        sys_p, usr_p, ReplanNote,
-        lambda: replan_note_fallback(res["carried_over_count"], res["remaining_weeks"], res["dropped_skills"]),
+        sys_p,
+        usr_p,
+        ReplanNote,
+        lambda: replan_note_fallback(
+            res["carried_over_count"], res["remaining_weeks"], res["dropped_skills"]
+        ),
         user_id=user.id,
     )
-    session.add(Event(user_id=user.id, name="replan_triggered", props=json.dumps({"roadmap_id": roadmap.id})))
+    session.add(
+        Event(
+            user_id=user.id,
+            name="replan_triggered",
+            props=json.dumps({"roadmap_id": roadmap.id}),
+        )
+    )
     session.commit()
 
     return {
@@ -184,17 +310,28 @@ def accept_replan(
         profile.target_weeks = body.target_weeks
     session.add(profile)
 
-    user_skills = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
+    user_skills = list(
+        session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+    )
     week_plans, completed, unfinished = _load_roadmap_tasks(roadmap.id, session)
     res = compute_replan(
-        roadmap, user_skills, completed, profile, role,
-        unfinished_tasks=unfinished, week_plans=week_plans,
+        roadmap,
+        user_skills,
+        completed,
+        profile,
+        role,
+        unfinished_tasks=unfinished,
+        week_plans=week_plans,
     )
     new_roadmap = create_roadmap_shell(user.id, rc.role_id, session)
     weeks_raw = res["weeks"]
     for idx, wp_raw in enumerate(weeks_raw):
         persist_week(
-            session, new_roadmap.id, user.id, wp_raw, rc.role_id,
+            session,
+            new_roadmap.id,
+            user.id,
+            wp_raw,
+            rc.role_id,
             is_last=(idx == len(weeks_raw) - 1),
         )
 
@@ -202,7 +339,9 @@ def accept_replan(
         Event(
             user_id=user.id,
             name="replan_accepted",
-            props=json.dumps({"roadmap_id": new_roadmap.id, "version": new_roadmap.version}),
+            props=json.dumps(
+                {"roadmap_id": new_roadmap.id, "version": new_roadmap.version}
+            ),
         )
     )
     session.commit()
@@ -222,7 +361,9 @@ def get_active_roadmap(user: CurrentUser, session: DbSession) -> RoadmapResponse
 
 
 @router.get("/{roadmap_id}", response_model=RoadmapResponse)
-def get_roadmap(roadmap_id: str, user: CurrentUser, session: DbSession) -> RoadmapResponse:
+def get_roadmap(
+    roadmap_id: str, user: CurrentUser, session: DbSession
+) -> RoadmapResponse:
     roadmap = session.exec(
         select(Roadmap).where(Roadmap.id == roadmap_id, Roadmap.user_id == user.id)
     ).first()

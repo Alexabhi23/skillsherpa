@@ -32,14 +32,28 @@ def test_full_journey_roadmap_stream_replan_projects_interview_insights() -> Non
     client = _setup_client()
     try:
         assert client.get("/api/health").status_code == 200
-        client.post("/api/auth/signup", json={"email": "flow@example.com", "password": "password123"})
+        client.post(
+            "/api/auth/signup",
+            json={"email": "flow@example.com", "password": "password123"},
+        )
         client.put(
             "/api/profile/",
-            json={"interests": ["ai", "python"], "goal_role": "ai-ml-engineer", "hours_per_week": 10, "target_weeks": 6, "onboarding_step": 4},
+            json={
+                "interests": ["ai", "python"],
+                "goal_role": "ai-ml-engineer",
+                "hours_per_week": 10,
+                "target_weeks": 6,
+                "onboarding_step": 4,
+            },
         )
         client.put("/api/profile/skills", json=[{"skill_id": "python", "level": 2}])
         assert client.get("/api/careers/").status_code == 200
-        assert client.post("/api/careers/choose", json={"role_id": "ai-ml-engineer"}).status_code == 200
+        assert (
+            client.post(
+                "/api/careers/choose", json={"role_id": "ai-ml-engineer"}
+            ).status_code
+            == 200
+        )
         assert client.get("/api/gap/").status_code == 200
 
         # SSE stream generation
@@ -54,7 +68,12 @@ def test_full_journey_roadmap_stream_replan_projects_interview_insights() -> Non
         # Toggle first task done via dashboard
         rm = client.get("/api/roadmap/").json()
         first_task_id = rm["weeks"][0]["tasks"][0]["id"]
-        assert client.post("/api/dashboard/task", json={"task_id": first_task_id, "status": "done"}).status_code == 200
+        assert (
+            client.post(
+                "/api/dashboard/task", json={"task_id": first_task_id, "status": "done"}
+            ).status_code
+            == 200
+        )
         dash = client.get("/api/dashboard/").json()
         assert dash["streak"] >= 1
 
@@ -62,27 +81,46 @@ def test_full_journey_roadmap_stream_replan_projects_interview_insights() -> Non
         preview = client.post("/api/roadmap/replan")
         assert preview.status_code == 200
         assert "replan_note" in preview.json()
-        accepted = client.post("/api/roadmap/replan/accept", json={"hours_per_week": 12})
+        accepted = client.post(
+            "/api/roadmap/replan/accept", json={"hours_per_week": 12}
+        )
         assert accepted.status_code == 200
         assert accepted.json()["version"] == 2
 
         # Projects
         projs = client.get("/api/projects/?role_id=ai-ml-engineer").json()["projects"]
         assert len(projs) == 3
-        upd = client.put(f"/api/projects/{projs[0]['id']}", json={"status": "done", "repo_url": "https://github.com/demo/app"})
+        upd = client.put(
+            f"/api/projects/{projs[0]['id']}",
+            json={"status": "done", "repo_url": "https://github.com/demo/app"},
+        )
         assert upd.status_code == 200
         assert upd.json()["status"] == "done"
 
         # Interview + history
-        iv = client.post("/api/interview/generate", json={"role_id": "ai-ml-engineer"}).json()
+        iv = client.post(
+            "/api/interview/generate", json={"role_id": "ai-ml-engineer"}
+        ).json()
         assert len(iv["questions"]) >= 1
         q0 = iv["questions"][0]
-        fb = client.post("/api/interview/answer", json={"skill_id": q0["skill_id"], "question": q0["question"], "answer": "I use pipelines and cross validation."})
+        fb = client.post(
+            "/api/interview/answer",
+            json={
+                "skill_id": q0["skill_id"],
+                "question": q0["question"],
+                "answer": "I use pipelines and cross validation.",
+            },
+        )
         assert fb.status_code == 200
         assert len(client.get("/api/interview/history").json()) == 1
 
         # Events & Insights
-        assert client.post("/api/events/", json={"name": "custom_ping", "props": {"ok": True}}).status_code == 201
+        assert (
+            client.post(
+                "/api/events/", json={"name": "custom_ping", "props": {"ok": True}}
+            ).status_code
+            == 201
+        )
         ins = client.get("/api/insights/").json()
         assert ins["replan_acceptance"] == 100.0
         assert len(ins["funnel"]) == 7

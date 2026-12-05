@@ -1,7 +1,9 @@
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 const SCREENSHOT_DIR =
-  "C:/Users/Abhinav Sharma/.gemini/antigravity/brain/2f8df787-03dd-4ee4-983b-30c0eb40f2d8/scratch/screenshots";
+  process.env.SCREENSHOT_DIR ||
+  path.join(process.cwd(), "test-results", "screenshots");
 
 test("full happy path and flat UI computed border-radius check", async ({
   page,

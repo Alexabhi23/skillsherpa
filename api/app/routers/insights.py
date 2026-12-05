@@ -35,7 +35,9 @@ def _utc(dt: datetime) -> datetime:
 def get_insights(user: CurrentUser, session: DbSession) -> InsightsResponse:
     users = list(session.exec(select(User)).all())
     events = list(session.exec(select(Event)).all())
-    active_roadmaps = list(session.exec(select(Roadmap).where(Roadmap.status == "active")).all())
+    active_roadmaps = list(
+        session.exec(select(Roadmap).where(Roadmap.status == "active")).all()
+    )
 
     events_by_user: dict[str, list[Event]] = {}
     users_by_event: dict[str, set[str]] = {stage: set() for stage in _FUNNEL_STAGES}
@@ -51,24 +53,33 @@ def get_insights(user: CurrentUser, session: DbSession) -> InsightsResponse:
         elif ev.name == "replan_accepted":
             replan_accepted += 1
 
+    now = datetime.now(UTC)
+    d1_cohort = 0
+    d7_cohort = 0
     d1_users = 0
     d7_users = 0
     for u in users:
         u_events = events_by_user.get(u.id, [])
         base_ts = _utc(u.created_at)
-        if any(_utc(e.ts) - base_ts >= timedelta(days=1) for e in u_events):
-            d1_users += 1
-        if any(_utc(e.ts) - base_ts >= timedelta(days=7) for e in u_events):
-            d7_users += 1
+        age = now - base_ts
+        if age >= timedelta(days=1):
+            d1_cohort += 1
+            if any(_utc(e.ts) - base_ts >= timedelta(days=1) for e in u_events):
+                d1_users += 1
+        if age >= timedelta(days=7):
+            d7_cohort += 1
+            if any(_utc(e.ts) - base_ts >= timedelta(days=7) for e in u_events):
+                d7_users += 1
 
-    total_users = len(users)
-    d1_rate = round((d1_users / total_users) * 100.0, 1) if total_users else 0.0
-    d7_rate = round((d7_users / total_users) * 100.0, 1) if total_users else 0.0
+    d1_rate = round((d1_users / d1_cohort) * 100.0, 1) if d1_cohort else 0.0
+    d7_rate = round((d7_users / d7_cohort) * 100.0, 1) if d7_cohort else 0.0
 
     # Weekly completion & plan adherence across active roadmaps
     rm_ids = [rm.id for rm in active_roadmaps]
     week_plans = (
-        list(session.exec(select(WeekPlan).where(WeekPlan.roadmap_id.in_(rm_ids))).all())  # type: ignore[attr-defined]
+        list(
+            session.exec(select(WeekPlan).where(WeekPlan.roadmap_id.in_(rm_ids))).all()
+        )  # type: ignore[attr-defined]
         if rm_ids
         else []
     )
@@ -80,7 +91,9 @@ def get_insights(user: CurrentUser, session: DbSession) -> InsightsResponse:
     )
     total_tasks = len(tasks)
     done_tasks = sum(1 for t in tasks if t.status == "done")
-    weekly_completion = round((done_tasks / total_tasks) * 100.0, 1) if total_tasks else 0.0
+    weekly_completion = (
+        round((done_tasks / total_tasks) * 100.0, 1) if total_tasks else 0.0
+    )
 
     tasks_by_wp: dict[str, list[Task]] = {}
     for t in tasks:
@@ -98,10 +111,19 @@ def get_insights(user: CurrentUser, session: DbSession) -> InsightsResponse:
             if (wp_done / len(wp_tasks)) >= 0.7:
                 adherent_weeks += 1
 
-    plan_adherence = round((adherent_weeks / started_weeks) * 100.0, 1) if started_weeks else 0.0
-    replan_acceptance = round((replan_accepted / replan_triggered) * 100.0, 1) if replan_triggered else 0.0
+    plan_adherence = (
+        round((adherent_weeks / started_weeks) * 100.0, 1) if started_weeks else 0.0
+    )
+    replan_acceptance = (
+        min(100.0, round((replan_accepted / replan_triggered) * 100.0, 1))
+        if replan_triggered
+        else 0.0
+    )
 
-    funnel = [FunnelStep(step=stage, count=len(users_by_event[stage])) for stage in _FUNNEL_STAGES]
+    funnel = [
+        FunnelStep(step=stage, count=len(users_by_event[stage]))
+        for stage in _FUNNEL_STAGES
+    ]
 
     return InsightsResponse(
         d1_return_rate=d1_rate,

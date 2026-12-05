@@ -12,9 +12,10 @@ from app.ai.client import safe_generate
 from app.ai.fallback import quiz_fallback
 from app.ai.prompts import quiz_prompt
 from app.deps import CurrentUser, DbSession
-from app.models import Assessment, Event, UserSkill
+from app.models import Assessment, Event, ReadinessSnapshot, RoleChoice, UserSkill
 from app.schemas import QuizRequest, QuizResponse, QuizResult, QuizSubmitRequest
-from app.services.data_loader import all_skill_ids, skill_lookup
+from app.services.data_loader import all_skill_ids, load_roles, skill_lookup
+from app.services.scoring import readiness_score
 
 router = APIRouter()
 
@@ -39,7 +40,9 @@ def generate_quiz(
     for sid in body.skill_ids:
         skill_name = skills_meta.get(sid, {}).get("name", sid)
         us = session.exec(
-            select(UserSkill).where(UserSkill.user_id == user.id, UserSkill.skill_id == sid)
+            select(UserSkill).where(
+                UserSkill.user_id == user.id, UserSkill.skill_id == sid
+            )
         ).first()
         level = us.level if us else 0
         sys_p, usr_p = quiz_prompt(skill_name, level, sid)
@@ -49,7 +52,7 @@ def generate_quiz(
             QuizResponse,
             lambda s=sid, n=skill_name: quiz_fallback(s, n),
             user_id=user.id,
-            valid_skill_ids=valid_ids,
+            valid_skill_ids={sid},
             check_grounding=True,
         )
         normalized = QuizResponse(skill_id=sid, questions=quiz_data.questions)
@@ -76,16 +79,22 @@ def submit_quiz(
 ) -> QuizResult:
     valid_ids = all_skill_ids()
     if body.skill_id not in valid_ids:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown skill_id: {body.skill_id}")
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"Unknown skill_id: {body.skill_id}"
+        )
 
     assessment = session.exec(
         select(Assessment)
         .where(Assessment.user_id == user.id, Assessment.skill_id == body.skill_id)
         .order_by(Assessment.taken_at.desc())  # type: ignore[union-attr]
     ).first()
-    questions_data: list[dict] = json.loads(assessment.questions) if assessment and assessment.questions else []
+    questions_data: list[dict] = (
+        json.loads(assessment.questions) if assessment and assessment.questions else []
+    )
     if not questions_data:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No generated quiz found for this skill")
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "No generated quiz found for this skill"
+        )
     if len(body.answers) != len(questions_data):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
@@ -118,23 +127,57 @@ def submit_quiz(
         new_level = 1
 
     us = session.exec(
-        select(UserSkill).where(UserSkill.user_id == user.id, UserSkill.skill_id == body.skill_id)
+        select(UserSkill).where(
+            UserSkill.user_id == user.id, UserSkill.skill_id == body.skill_id
+        )
     ).first()
     old_confidence = us.confidence if us else "none"
     now = datetime.now(UTC)
     if us:
-        us.level = new_level
-        us.confidence = "quizzed"
+        if us.confidence == "proven":
+            effective_confidence = "proven"
+            effective_level = max(us.level, new_level)
+        else:
+            effective_confidence = "quizzed"
+            effective_level = new_level
+        us.level = effective_level
+        us.confidence = effective_confidence
         us.updated_at = now
     else:
+        effective_confidence = "quizzed"
+        effective_level = new_level
         us = UserSkill(
             user_id=user.id,
             skill_id=body.skill_id,
-            level=new_level,
-            confidence="quizzed",
+            level=effective_level,
+            confidence=effective_confidence,
             updated_at=now,
         )
     session.add(us)
+    session.flush()
+
+    rc = session.exec(
+        select(RoleChoice).where(
+            RoleChoice.user_id == user.id, RoleChoice.is_active == True
+        )
+    ).first()
+    if rc:
+        role = next((r for r in load_roles() if r["id"] == rc.role_id), None)
+        if role:
+            user_skills = list(
+                session.exec(
+                    select(UserSkill).where(UserSkill.user_id == user.id)
+                ).all()
+            )
+            readiness = readiness_score(user_skills, role)
+            session.add(
+                ReadinessSnapshot(
+                    user_id=user.id,
+                    role_id=rc.role_id,
+                    score=round(readiness, 1),
+                    taken_at=now,
+                )
+            )
 
     assessment.score_pct = score_pct
     assessment.taken_at = now
@@ -152,8 +195,8 @@ def submit_quiz(
         skill_id=body.skill_id,
         score_pct=score_pct,
         old_confidence=old_confidence,
-        new_confidence="quizzed",
-        new_level=new_level,
-        confidence="quizzed",
+        new_confidence=effective_confidence,
+        new_level=effective_level,
+        confidence=effective_confidence,
         explanations=explanations,
     )

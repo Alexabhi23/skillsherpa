@@ -9,7 +9,7 @@ import {
   StepProfile,
   StepSkills,
 } from "@/components/onboarding/step-forms";
-import { LoadingBlock, Stepper } from "@/components/ui";
+import { Button, LoadingBlock, Panel, Stepper } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import type { ProfileResponse, SkillResponse } from "@/lib/api-types";
 import { EDUCATION_OPTIONS, GOAL_ROLE_OPTIONS } from "@/lib/catalog";
@@ -56,7 +56,10 @@ function OnboardingWizard({
     initialProfile?.interests || []
   );
   const [goalRole, setGoalRole] = useState(
-    initialProfile?.goal_role || GOAL_ROLE_OPTIONS[0].id
+    initialProfile?.goal_role &&
+      GOAL_ROLE_OPTIONS.some((r) => r.id === initialProfile.goal_role)
+      ? initialProfile.goal_role
+      : "fullstack-dev"
   );
   const [hoursPerWeek, setHoursPerWeek] = useState(
     initialProfile?.hours_per_week
@@ -100,9 +103,10 @@ function OnboardingWizard({
 
   async function handleStep2() {
     setFieldError(null);
-    const claims = Object.entries(skillLevels)
-      .filter(([, lvl]) => lvl > 0)
-      .map(([skill_id, level]) => ({ skill_id, level }));
+    const claims = Object.entries(skillLevels).map(([skill_id, level]) => ({
+      skill_id,
+      level,
+    }));
     try {
       await saveSkills.mutateAsync(claims);
       await saveProfile.mutateAsync({ onboarding_step: 2 });
@@ -159,7 +163,15 @@ function OnboardingWizard({
         </p>
       </div>
 
-      <Stepper currentStep={step} onStepClick={setStep} />
+      <Stepper
+        currentStep={step}
+        onStepClick={(target) => {
+          if (target <= step) {
+            setFieldError(null);
+            setStep(target);
+          }
+        }}
+      />
 
       {fieldError ? (
         <div className="border-2 border-bad bg-surface p-3 font-mono text-xs font-bold text-bad">
@@ -187,7 +199,10 @@ function OnboardingWizard({
           onSetLevel={(id, lvl) =>
             setSkillLevels((prev) => ({ ...prev, [id]: lvl }))
           }
-          onBack={() => setStep(1)}
+          onBack={() => {
+            setFieldError(null);
+            setStep(1);
+          }}
           onNext={handleStep2}
         />
       ) : null}
@@ -201,7 +216,10 @@ function OnboardingWizard({
               next ? [...prev, item] : prev.filter((x) => x !== item)
             )
           }
-          onBack={() => setStep(2)}
+          onBack={() => {
+            setFieldError(null);
+            setStep(2);
+          }}
           onNext={handleStep3}
         />
       ) : null}
@@ -215,7 +233,10 @@ function OnboardingWizard({
           onGoalRoleChange={setGoalRole}
           onHoursChange={setHoursPerWeek}
           onWeeksChange={setTargetWeeks}
-          onBack={() => setStep(3)}
+          onBack={() => {
+            setFieldError(null);
+            setStep(3);
+          }}
           onFinish={handleStep4}
         />
       ) : null}
@@ -242,6 +263,30 @@ export default function OnboardingPage() {
 
   if (profileQuery.isLoading || skillsQuery.isLoading) {
     return <LoadingBlock label="LOADING PROFILE..." />;
+  }
+
+  if (profileQuery.isError) {
+    return (
+      <Panel title="PROFILE LOAD ERROR">
+        <div className="space-y-4">
+          <p className="font-mono text-xs font-bold text-bad">
+            ERROR:{" "}
+            {profileQuery.error instanceof ApiError
+              ? profileQuery.error.message
+              : "Could not load your profile."}
+          </p>
+          <Button
+            variant="primary"
+            onClick={() => {
+              profileQuery.refetch();
+              skillsQuery.refetch();
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      </Panel>
+    );
   }
 
   return (

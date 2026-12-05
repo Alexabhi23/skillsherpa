@@ -44,7 +44,9 @@ def generate_interview(
     role_id = body.role_id if body and body.role_id else None
     if not role_id:
         rc = session.exec(
-            select(RoleChoice).where(RoleChoice.user_id == user.id, RoleChoice.is_active.is_(True))  # type: ignore[attr-defined]
+            select(RoleChoice).where(
+                RoleChoice.user_id == user.id, RoleChoice.is_active.is_(True)
+            )  # type: ignore[attr-defined]
         ).first()
         role_id = rc.role_id if rc else roles[0]["id"]
 
@@ -55,17 +57,25 @@ def generate_interview(
     if body and body.skill_ids:
         for sid in body.skill_ids:
             if sid not in valid_ids:
-                raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown skill_id: {sid}")
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST, f"Unknown skill_id: {sid}"
+                )
         target_skills = body.skill_ids[:3]
     else:
-        user_skills = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
+        user_skills = list(
+            session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+        )
         skill_lvl = {us.skill_id: us.level for us in user_skills}
         sorted_role_skills = sorted(
             role.get("skills", []),
-            key=lambda sk: (skill_lvl.get(sk["skill_id"], 0) - int(sk.get("level_required", 2)), -int(sk.get("weight", 1))),
+            key=lambda sk: (
+                skill_lvl.get(sk["skill_id"], 0) - int(sk.get("level_required", 2)),
+                -int(sk.get("weight", 1)),
+            ),
         )
         target_skills = [sk["skill_id"] for sk in sorted_role_skills[:3]]
 
+    target_set = set(target_skills)
     sys_p, usr_p = interview_questions_prompt(role["name"], target_skills)
     raw_set = safe_generate(
         sys_p,
@@ -73,17 +83,35 @@ def generate_interview(
         InterviewSetSchema,
         lambda: interview_questions_fallback(target_skills),
         user_id=user.id,
-        valid_skill_ids=valid_ids,
+        valid_skill_ids=target_set,
         check_grounding=True,
     )
     questions = [
         InterviewQuestion(skill_id=q["skill_id"], question=q["question"])
         for q in raw_set.questions
-        if q.get("skill_id") in valid_ids and q.get("question")
+        if q.get("skill_id") in target_set and q.get("question")
     ]
-    if not questions:
+    if len(questions) < 3 and target_skills:
         fb = interview_questions_fallback(target_skills)
-        questions = [InterviewQuestion(**q) for q in fb.questions]
+        existing_pairs = {(q.skill_id, q.question) for q in questions}
+        covered_skills = {q.skill_id for q in questions}
+        fb_items = [InterviewQuestion(**q) for q in fb.questions]
+        for item in fb_items:
+            if len(questions) >= 3:
+                break
+            if (
+                item.skill_id not in covered_skills
+                and (item.skill_id, item.question) not in existing_pairs
+            ):
+                questions.append(item)
+                covered_skills.add(item.skill_id)
+                existing_pairs.add((item.skill_id, item.question))
+        for item in fb_items:
+            if len(questions) >= 3:
+                break
+            if (item.skill_id, item.question) not in existing_pairs:
+                questions.append(item)
+                existing_pairs.add((item.skill_id, item.question))
     return InterviewSet(questions=questions)
 
 
@@ -100,7 +128,9 @@ def submit_answer(
     session: DbSession,
 ) -> AnswerFeedback:
     if body.skill_id not in all_skill_ids():
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown skill_id: {body.skill_id}")
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"Unknown skill_id: {body.skill_id}"
+        )
 
     sys_p, usr_p = answer_feedback_prompt(body.skill_id, body.question, body.answer)
     fb = safe_generate(
@@ -142,10 +172,11 @@ def interview_history(user: CurrentUser, session: DbSession) -> list[dict]:
             select(InterviewAttempt)
             .where(InterviewAttempt.user_id == user.id)
             .order_by(InterviewAttempt.created_at.desc())  # type: ignore[union-attr]
+            .limit(20)
         ).all()
     )
     out: list[dict] = []
-    for row in rows[:20]:
+    for row in rows:
         try:
             fb = json.loads(row.feedback)
         except json.JSONDecodeError:

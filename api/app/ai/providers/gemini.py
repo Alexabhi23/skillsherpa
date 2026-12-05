@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import TypeVar
 
 from pydantic import BaseModel
@@ -14,11 +15,18 @@ class GeminiLLMClient:
 
     name: str = "gemini"
 
-    def __init__(self, api_key: str, model_name: str = "gemini-2.0-flash") -> None:
+    def __init__(self, api_key: str, model_name: str | None = None) -> None:
         self._api_key = api_key
-        self._model_name = model_name
+        self._model_name = model_name or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
-    def generate_json(self, system_prompt: str, user_prompt: str, schema: type[T]) -> str:
+    @property
+    def model_name(self) -> str:
+        """Return configured Gemini model name."""
+        return self._model_name
+
+    def generate_json(
+        self, system_prompt: str, user_prompt: str, schema: type[T]
+    ) -> str:
         """Call Gemini with response_mime_type=application/json."""
         import google.generativeai as genai
 

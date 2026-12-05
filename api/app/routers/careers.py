@@ -31,6 +31,7 @@ def _build_role_info(
     profile: Profile,
     user_skills: list[UserSkill],
     use_llm: bool = True,
+    user_id: str | None = None,
 ) -> RoleInfo:
     match_pct = compute_match(profile, role, user_skills)
     skill_map = {s.skill_id: s for s in user_skills}
@@ -40,30 +41,33 @@ def _build_role_info(
             name=sk["name"],
             weight=sk["weight"],
             level_required=sk["level_required"],
-            user_level=skill_map[sk["skill_id"]].level if sk["skill_id"] in skill_map else 0,
+            user_level=skill_map[sk["skill_id"]].level
+            if sk["skill_id"] in skill_map
+            else 0,
         )
         for sk in role["skills"]
     ]
     overlaps = [sk["name"] for sk in role["skills"] if sk["skill_id"] in skill_map]
 
-    why = ""
-    first = ""
     if use_llm:
         sys_p, usr_p = career_explanation_prompt(role, overlaps, match_pct)
         result = safe_generate(
-            sys_p, usr_p, CareerExplanation,
-            lambda: career_explanation_fallback(role["name"], overlaps),
+            sys_p,
+            usr_p,
+            CareerExplanation,
+            lambda r=role["name"], ov=overlaps: career_explanation_fallback(r, ov),
+            user_id=user_id,
         )
-        why = result.why_this_fits
-        first = result.first_step
+    else:
+        result = career_explanation_fallback(role["name"], overlaps)
 
     return RoleInfo(
         id=role["id"],
         name=role["name"],
         summary=role["summary"],
         match_pct=round(match_pct, 1),
-        why_this_fits=why,
-        first_step=first,
+        why_this_fits=result.why_this_fits,
+        first_step=result.first_step,
         skills=skills_info,
     )
 
@@ -74,9 +78,19 @@ def list_careers(user: CurrentUser, session: DbSession) -> CareerListResponse:
     profile = session.exec(select(Profile).where(Profile.user_id == user.id)).first()
     if not profile:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Profile required")
-    user_skills = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
+    user_skills = list(
+        session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+    )
     roles = load_roles()
-    infos = [_build_role_info(r, profile, user_skills) for r in roles]
+    ranked = sorted(
+        roles,
+        key=lambda r: compute_match(profile, r, user_skills),
+        reverse=True,
+    )
+    infos = [
+        _build_role_info(r, profile, user_skills, use_llm=(idx < 3), user_id=user.id)
+        for idx, r in enumerate(ranked)
+    ]
     infos.sort(key=lambda r: r.match_pct, reverse=True)
     return CareerListResponse(roles=infos)
 
@@ -93,17 +107,29 @@ def choose_role(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Role not found")
     # Deactivate existing choices
     existing = session.exec(
-        select(RoleChoice).where(RoleChoice.user_id == user.id, RoleChoice.is_active == True)
+        select(RoleChoice).where(
+            RoleChoice.user_id == user.id, RoleChoice.is_active == True
+        )
     ).all()
     for rc in existing:
         rc.is_active = False
         session.add(rc)
     profile = session.exec(select(Profile).where(Profile.user_id == user.id)).first()
-    user_skills = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
+    user_skills = list(
+        session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+    )
     match_pct = compute_match(profile, role, user_skills) if profile else 0.0
-    choice = RoleChoice(user_id=user.id, role_id=body.role_id, match_pct=round(match_pct, 1))
+    choice = RoleChoice(
+        user_id=user.id, role_id=body.role_id, match_pct=round(match_pct, 1)
+    )
     session.add(choice)
-    session.add(Event(user_id=user.id, name="role_selected", props=json.dumps({"role_id": body.role_id})))
+    session.add(
+        Event(
+            user_id=user.id,
+            name="role_selected",
+            props=json.dumps({"role_id": body.role_id}),
+        )
+    )
     session.commit()
     return RoleChoiceResponse(role_id=choice.role_id, match_pct=choice.match_pct)
 
@@ -117,10 +143,18 @@ def compare_roles(
     role_ids = [i.strip() for i in ids.split(",")][:2]
     roles = load_roles()
     profile = session.exec(select(Profile).where(Profile.user_id == user.id)).first()
-    user_skills = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
+    if not profile:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Profile not found")
+    user_skills = list(
+        session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+    )
     result = []
     for rid in role_ids:
         role = next((r for r in roles if r["id"] == rid), None)
-        if role and profile:
-            result.append(_build_role_info(role, profile, user_skills, use_llm=False))
+        if role:
+            result.append(
+                _build_role_info(
+                    role, profile, user_skills, use_llm=False, user_id=user.id
+                )
+            )
     return {"roles": [r.model_dump() for r in result]}

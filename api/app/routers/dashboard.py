@@ -30,19 +30,27 @@ router = APIRouter()
 def get_dashboard(user: CurrentUser, session: DbSession) -> DashboardResponse:
     # Active role
     rc = session.exec(
-        select(RoleChoice).where(RoleChoice.user_id == user.id, RoleChoice.is_active == True)
+        select(RoleChoice).where(
+            RoleChoice.user_id == user.id, RoleChoice.is_active == True
+        )
     ).first()
     if not rc:
-        return DashboardResponse(readiness=0, streak=0, week_completion=0, current_week=1)
+        return DashboardResponse(
+            readiness=0, streak=0, week_completion=0, current_week=1
+        )
 
     role = next((r for r in load_roles() if r["id"] == rc.role_id), None)
-    user_skills = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
+    user_skills = list(
+        session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all()
+    )
     readiness = readiness_score(user_skills, role) if role else 0.0
 
     # Streak
-    events = list(session.exec(
-        select(Event).where(Event.user_id == user.id, Event.name == "task_done")
-    ).all())
+    events = list(
+        session.exec(
+            select(Event).where(Event.user_id == user.id, Event.name == "task_done")
+        ).all()
+    )
     streak = compute_streak(events)
 
     # Current roadmap and week
@@ -54,11 +62,17 @@ def get_dashboard(user: CurrentUser, session: DbSession) -> DashboardResponse:
     milestones: list[str] = []
 
     if roadmap:
-        weeks = list(session.exec(
-            select(WeekPlan).where(WeekPlan.roadmap_id == roadmap.id).order_by(WeekPlan.week_no)
-        ).all())
+        weeks = list(
+            session.exec(
+                select(WeekPlan)
+                .where(WeekPlan.roadmap_id == roadmap.id)
+                .order_by(WeekPlan.week_no)
+            ).all()
+        )
         for wp in weeks:
-            tasks = list(session.exec(select(Task).where(Task.week_plan_id == wp.id)).all())
+            tasks = list(
+                session.exec(select(Task).where(Task.week_plan_id == wp.id)).all()
+            )
             done = sum(1 for t in tasks if t.status == "done")
             if done < len(tasks):
                 current_week = wp.week_no
@@ -68,13 +82,16 @@ def get_dashboard(user: CurrentUser, session: DbSession) -> DashboardResponse:
         else:
             if weeks:
                 current_week = weeks[-1].week_no
+                wc = 100.0
 
     # Trend from snapshots
-    snaps = list(session.exec(
-        select(ReadinessSnapshot)
-        .where(ReadinessSnapshot.user_id == user.id)
-        .order_by(ReadinessSnapshot.taken_at)
-    ).all())
+    snaps = list(
+        session.exec(
+            select(ReadinessSnapshot)
+            .where(ReadinessSnapshot.user_id == user.id)
+            .order_by(ReadinessSnapshot.taken_at)
+        ).all()
+    )
     trend = [{"date": s.taken_at.isoformat(), "score": s.score} for s in snaps[-14:]]
 
     return DashboardResponse(
@@ -87,9 +104,13 @@ def get_dashboard(user: CurrentUser, session: DbSession) -> DashboardResponse:
     )
 
 
-def _resolve_task_skill_id(task: Task, wp: WeekPlan | None, role: dict | None) -> str | None:
+def _resolve_task_skill_id(
+    task: Task, wp: WeekPlan | None, role: dict | None
+) -> str | None:
     if task.resource_id:
-        res = next((r for r in load_resources() if r.get("id") == task.resource_id), None)
+        res = next(
+            (r for r in load_resources() if r.get("id") == task.resource_id), None
+        )
         if res and res.get("skill_id"):
             return str(res["skill_id"])
     if role:
@@ -104,6 +125,8 @@ def _resolve_task_skill_id(task: Task, wp: WeekPlan | None, role: dict | None) -
 
 @router.post("/task")
 def toggle_task(body: TaskToggleRequest, user: CurrentUser, session: DbSession) -> dict:
+    if body.status not in ("todo", "done"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid task status")
     task = session.exec(select(Task).where(Task.id == body.task_id)).first()
     if not task:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Task not found")
@@ -122,16 +145,36 @@ def toggle_task(body: TaskToggleRequest, user: CurrentUser, session: DbSession) 
 
     score: float | None = None
     if body.status == "done":
-        session.add(Event(
-            user_id=user.id, name="task_done",
-            props=json.dumps({"task_id": body.task_id}), ts=now,
-        ))
+        prior_done_events = list(
+            session.exec(
+                select(Event).where(Event.user_id == user.id, Event.name == "task_done")
+            ).all()
+        )
+        already_credited = False
+        for ev in prior_done_events:
+            try:
+                if json.loads(ev.props).get("task_id") == body.task_id:
+                    already_credited = True
+                    break
+            except (json.JSONDecodeError, AttributeError):
+                continue
+
+        session.add(
+            Event(
+                user_id=user.id,
+                name="task_done",
+                props=json.dumps({"task_id": body.task_id}),
+                ts=now,
+            )
+        )
         rc = session.exec(
-            select(RoleChoice).where(RoleChoice.user_id == user.id, RoleChoice.is_active == True)
+            select(RoleChoice).where(
+                RoleChoice.user_id == user.id, RoleChoice.is_active == True
+            )
         ).first()
         if rc:
             role = next((r for r in load_roles() if r["id"] == rc.role_id), None)
-            if not was_done and role:
+            if not was_done and not already_credited and role:
                 skill_id = _resolve_task_skill_id(task, wp, role)
                 if skill_id:
                     us = session.exec(
@@ -139,9 +182,15 @@ def toggle_task(body: TaskToggleRequest, user: CurrentUser, session: DbSession) 
                             UserSkill.user_id == user.id, UserSkill.skill_id == skill_id
                         )
                     ).first()
-                    week_tasks = list(
-                        session.exec(select(Task).where(Task.week_plan_id == wp.id)).all()
-                    ) if wp else []
+                    week_tasks = (
+                        list(
+                            session.exec(
+                                select(Task).where(Task.week_plan_id == wp.id)
+                            ).all()
+                        )
+                        if wp
+                        else []
+                    )
                     all_week_done = bool(week_tasks) and all(
                         (t.id == task.id or t.status == "done") for t in week_tasks
                     )
@@ -169,9 +218,20 @@ def toggle_task(body: TaskToggleRequest, user: CurrentUser, session: DbSession) 
                         us.updated_at = now
                         session.add(us)
             session.flush()
-            user_skills = list(session.exec(select(UserSkill).where(UserSkill.user_id == user.id)).all())
+            user_skills = list(
+                session.exec(
+                    select(UserSkill).where(UserSkill.user_id == user.id)
+                ).all()
+            )
             score = readiness_score(user_skills, role) if role else 0.0
-            session.add(ReadinessSnapshot(user_id=user.id, role_id=rc.role_id, score=round(score, 1), taken_at=now))
+            session.add(
+                ReadinessSnapshot(
+                    user_id=user.id,
+                    role_id=rc.role_id,
+                    score=round(score, 1),
+                    taken_at=now,
+                )
+            )
 
     session.commit()
     return {"task_id": body.task_id, "status": body.status, "readiness": score}

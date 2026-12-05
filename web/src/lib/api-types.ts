@@ -119,8 +119,17 @@ export interface QuizSubmitRequest {
 export interface QuizResult {
   skill_id: string;
   score_pct: number;
+  old_confidence?: string;
+  new_confidence?: string;
   new_level: number;
   confidence: string;
+  explanations?: Array<{
+    question_id?: number;
+    selected?: number;
+    correct?: number;
+    is_correct?: boolean;
+    explanation?: string;
+  }>;
 }
 
 export interface GapItem {

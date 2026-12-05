@@ -22,8 +22,16 @@ class _HallucinatingClient:
 
 
 def test_validate_skill_ids_and_fallback() -> None:
-    assert validate_skill_ids({"questions": [{"skill_id": "python", "question": "Hi"}]}) is True
-    assert validate_skill_ids({"questions": [{"skill_id": "not-a-skill", "question": "Hi"}]}) is False
+    assert (
+        validate_skill_ids({"questions": [{"skill_id": "python", "question": "Hi"}]})
+        is True
+    )
+    assert (
+        validate_skill_ids(
+            {"questions": [{"skill_id": "not-a-skill", "question": "Hi"}]}
+        )
+        is False
+    )
 
     result = safe_generate(
         "sys",
@@ -59,7 +67,10 @@ def test_quiz_saves_questions_and_grades_against_correct_index() -> None:
     app.dependency_overrides[get_session] = _override
     client = TestClient(app)
     try:
-        client.post("/api/auth/signup", json={"email": "quiz@example.com", "password": "password123"})
+        client.post(
+            "/api/auth/signup",
+            json={"email": "quiz@example.com", "password": "password123"},
+        )
         quiz_resp = client.post("/api/assessment/quiz", json={"skill_ids": ["python"]})
         assert quiz_resp.status_code == 200
         questions = quiz_resp.json()[0]["questions"]
@@ -67,7 +78,10 @@ def test_quiz_saves_questions_and_grades_against_correct_index() -> None:
         assert "explanation" in questions[0]
 
         correct_answers = [q["correct"] for q in questions]
-        submit_ok = client.post("/api/assessment/submit", json={"skill_id": "python", "answers": correct_answers})
+        submit_ok = client.post(
+            "/api/assessment/submit",
+            json={"skill_id": "python", "answers": correct_answers},
+        )
         assert submit_ok.status_code == 200
         data = submit_ok.json()
         assert data["score_pct"] == 100.0
@@ -77,7 +91,10 @@ def test_quiz_saves_questions_and_grades_against_correct_index() -> None:
 
         # Submitting wrong answers grades 0% instead of returning hardcoded fallback score
         wrong_answers = [(q["correct"] + 1) % 4 for q in questions]
-        submit_wrong = client.post("/api/assessment/submit", json={"skill_id": "python", "answers": wrong_answers})
+        submit_wrong = client.post(
+            "/api/assessment/submit",
+            json={"skill_id": "python", "answers": wrong_answers},
+        )
         assert submit_wrong.status_code == 200
         wrong_data = submit_wrong.json()
         assert wrong_data["score_pct"] == 0.0

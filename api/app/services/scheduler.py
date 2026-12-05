@@ -7,7 +7,9 @@ from typing import Any
 from app.schemas import GapItem
 
 
-def _trim_to_budget(gaps: list[GapItem], total_budget: float) -> tuple[list[GapItem], list[str]]:
+def _trim_to_budget(
+    gaps: list[GapItem], total_budget: float
+) -> tuple[list[GapItem], list[str]]:
     """Drop lowest-weight skills until total estimated hours fits within budget."""
     kept = list(gaps)
     dropped: list[str] = []
@@ -19,7 +21,9 @@ def _trim_to_budget(gaps: list[GapItem], total_budget: float) -> tuple[list[GapI
     return kept, dropped
 
 
-def _topo_sort_gaps(gaps: list[GapItem], role_skills: list[dict[str, Any]]) -> list[GapItem]:
+def _topo_sort_gaps(
+    gaps: list[GapItem], role_skills: list[dict[str, Any]]
+) -> list[GapItem]:
     """Order gaps topologically by prerequisites, prioritizing higher weight."""
     by_id = {g.skill_id: g for g in gaps}
     prereqs_map: dict[str, set[str]] = {}
